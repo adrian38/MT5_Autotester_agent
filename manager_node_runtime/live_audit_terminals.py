@@ -9,10 +9,10 @@ from pathlib import Path
 from typing import Any
 
 from .live_audit_helpers import _redact_runner_output
-from .live_audit_processes import _ProcessMixin
+from .live_audit_login_retry import _LoginRetryMixin
 
 
-class LiveAuditTerminalsMixin(_ProcessMixin):
+class LiveAuditTerminalsMixin(_LoginRetryMixin):
     """Perfiles, procesos, login y diarios de los terminales MT5."""
 
     # Casilla «usar el multiterminal» del uso que está corriendo. El nodo sólo
@@ -360,10 +360,9 @@ class LiveAuditTerminalsMixin(_ProcessMixin):
         for section, profile in profiles:
             path = str(profile.get("mt5_path") or "")
             before = self._terminal_pids_for_path(path)
-            if not mt5.initialize(path=path, login=int(login), password=password, server=server, timeout=60000):
-                errors.append(f"{Path(path).parent.name}: {mt5.last_error()}")
-                mt5.shutdown()
-                self._close_terminal_pids_gracefully(self._terminal_pids_for_path(path) - before)
+            error = self._initialize_for_login(mt5, path, login, password, server, before)
+            if error:
+                errors.append(f"{Path(path).parent.name}: {error}")
                 continue
             # El terminal aceptó las credenciales: desde aquí su cuenta guardada
             # ya cambió, tanto si el login se confirma como si no.
