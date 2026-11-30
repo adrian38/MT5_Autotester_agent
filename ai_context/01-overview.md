@@ -44,7 +44,7 @@ The UI exposes:
 - Multiterminal profile configuration for multiple MT5 installations/data
   folders.
 - Runtime file/log browsing.
-- Light/dark theme selection.
+- Theme selection: light violeta (default), dark and light.
 
 ### 2. CLI Workflow
 

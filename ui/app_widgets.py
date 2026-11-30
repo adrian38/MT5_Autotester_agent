@@ -228,13 +228,16 @@ class RoundedButton(tk.Canvas):
     """Canvas-based button with rounded corners + hover."""
 
     def __init__(self, parent, *, text: str = "", command=None,
-                 bg: str = "#006c49", fg: str = "#ffffff",
+                 bg: str | None = None, fg: str = "#ffffff",
                  hover_bg: str | None = None, hover_fg: str | None = None,
-                 disabled_bg: str = "#8ba59c", disabled_fg: str = "#ffffff",
+                 disabled_bg: str | None = None, disabled_fg: str = "#ffffff",
                  border: str | None = None, parent_bg: str | None = None,
                  font=("Segoe UI", 10, "bold"), radius: int = 10,
                  padx: int = 14, pady: int = 10, width: int | None = None,
                  height: int | None = None, anchor: str = "center"):
+        # Sin color explicito toman el acento del tema activo.
+        bg = bg or COLORS["accent"]
+        disabled_bg = disabled_bg or COLORS["accent_disabled"]
         parent_bg = parent_bg or _widget_bg(parent)
         super().__init__(parent, bg=parent_bg, highlightthickness=0, borderwidth=0, cursor="hand2")
         self._command = command
@@ -351,11 +354,11 @@ class ToggleSwitch(tk.Canvas):
     """Modern iOS-style toggle switch bound to a tk.BooleanVar."""
 
     def __init__(self, parent, variable: tk.BooleanVar, command=None, width: int = 44, height: int = 24,
-                 bg: str = "#ffffff", on_color: str = "#006c49", off_color: str = "#c5c6cd"):
+                 bg: str = "#ffffff", on_color: str | None = None, off_color: str = "#c5c6cd"):
         super().__init__(parent, width=width, height=height, bg=bg, highlightthickness=0, borderwidth=0, cursor="hand2")
         self._var = variable
         self._trace = None
-        self._on_color = on_color
+        self._on_color = on_color or COLORS["accent"]
         self._off_color = off_color
         self._cmd = command
         self._sw = width

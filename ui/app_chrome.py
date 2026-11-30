@@ -6,7 +6,7 @@ from tkinter import ttk
 
 from tkinter import messagebox
 
-from ui.app_base import COLORS
+from ui.app_base import COLORS, THEME_LABELS, next_theme
 from ui.app_widgets import _ButtonImageCache, _CornerImageCache
 from ui.app_widgets import RoundedButton, RoundedCard
 
@@ -86,7 +86,7 @@ class AppChromeMixin:
         style.configure("TButton", padding=(12, 8), borderwidth=0, background=COLORS["panel_alt"], foreground=COLORS["text"], font=bold_font)
         style.map("TButton", background=[("active", COLORS["panel_high"])])
         style.configure("Primary.TButton", background=COLORS["accent"], foreground="#ffffff", padding=(14, 9), font=bold_font)
-        style.map("Primary.TButton", background=[("active", COLORS["accent_hover"]), ("disabled", "#8ba59c")])
+        style.map("Primary.TButton", background=[("active", COLORS["accent_hover"]), ("disabled", COLORS["accent_disabled"])])
         style.configure("PrimaryDark.TButton", background=COLORS["primary"], foreground=COLORS["primary_text"], padding=(14, 9), font=bold_font)
         style.map("PrimaryDark.TButton",
                   background=[("active", COLORS["primary_container"]), ("disabled", "#5e6b7e")],
@@ -362,14 +362,15 @@ class AppChromeMixin:
         ).grid(row=1, column=0, sticky="w")
 
     def _theme_button_text(self) -> str:
-        return "Modo light" if self.theme_mode.get() == "dark" else "Modo dark"
+        # El boton recorre los temas en ciclo y anuncia el que aplicara.
+        return f"Modo {THEME_LABELS[next_theme(self.theme_mode.get())]}"
 
     def _toggle_theme(self) -> None:
         if self.process and self.process.poll() is None:
             messagebox.showwarning("Proceso activo", "Espera a que termine el proceso antes de cambiar el tema.")
             return
         section = self.current_section
-        self.theme_mode.set("light" if self.theme_mode.get() == "dark" else "dark")
+        self.theme_mode.set(next_theme(self.theme_mode.get()))
         self._apply_theme_palette()
         _CornerImageCache._store.clear()
         _ButtonImageCache._store.clear()
@@ -394,7 +395,7 @@ class AppChromeMixin:
             self._write_ui_settings()
         except Exception:
             pass
-        self.status_text.set(f"Tema {self.theme_mode.get()} aplicado")
+        self.status_text.set(f"Tema {THEME_LABELS[self.theme_mode.get()]} aplicado")
 
     def _show_section(self, key: str) -> None:
         self.current_section = key

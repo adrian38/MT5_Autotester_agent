@@ -100,6 +100,7 @@ LIGHT_COLORS = {
     "accent_hover": "#005236",
     "accent_soft": "#6cf8bb",
     "accent_soft_text": "#00714d",
+    "accent_disabled": "#8ba59c",
     "danger": "#ba1a1a",
     "danger_soft": "#ffdad6",
     "log_bg": "#1e293b",
@@ -138,6 +139,7 @@ DARK_COLORS = {
     "accent_hover": "#16a34a",
     "accent_soft": "#14532d",
     "accent_soft_text": "#86efac",
+    "accent_disabled": "#8ba59c",
     "danger": "#ef4444",
     "danger_soft": "#451a1a",
     "log_bg": "#0b1120",
@@ -156,7 +158,74 @@ DARK_COLORS = {
     "tree_even": "#111827",
 }
 
-COLORS = LIGHT_COLORS.copy()
+# Light con acento violeta: misma estructura clara que LIGHT_COLORS, con los
+# fondos tenidos de lavanda y el acento (CTA, nav activo, chips) en violeta.
+LIGHT_VIOLET_COLORS = {
+    "bg": "#faf8ff",
+    "sidebar_bg": "#ffffff",
+    "topbar_bg": "#ffffff",
+    "panel": "#ffffff",
+    "panel_alt": "#f3effe",
+    "panel_high": "#e9e2fd",
+    "panel_highest": "#ddd3fb",
+    "text": "#1c1433",
+    "muted": "#4b4560",
+    "border": "#cdc6dc",
+    "primary": "#2a1458",
+    "primary_text": "#ffffff",
+    "primary_container": "#3b1f78",
+    "primary_hover_text": "#ffffff",
+    "on_primary_container": "#a99bd0",
+    "accent": "#6d28d9",
+    "accent_hover": "#5b21b6",
+    "accent_soft": "#ddd6fe",
+    "accent_soft_text": "#5b21b6",
+    "accent_disabled": "#b3a6d4",
+    "danger": "#ba1a1a",
+    "danger_soft": "#ffdad6",
+    "log_bg": "#1e1633",
+    "log_text": "#d9d2ee",
+    "log_info": "#c4b5fd",
+    "log_error": "#fca5a5",
+    "log_debug": "#ede9fe",
+    "log_muted": "#a59cc0",
+    "nav_active_bg": "#ddd6fe",
+    "nav_active_text": "#5b21b6",
+    "nav_inactive_text": "#4b4560",
+    "nav_hover_bg": "#ede9fe",
+    "entry_bg": "#ffffff",
+    "tree_bg": "#ffffff",
+    "tree_odd": "#faf8ff",
+    "tree_even": "#ffffff",
+}
+
+# Temas disponibles, en el orden en que los recorre el boton de tema.
+THEME_PALETTES = {
+    "light_violet": LIGHT_VIOLET_COLORS,
+    "dark": DARK_COLORS,
+    "light": LIGHT_COLORS,
+}
+THEME_LABELS = {
+    "light_violet": "light violeta",
+    "dark": "dark",
+    "light": "light",
+}
+DEFAULT_THEME = "light_violet"
+
+
+def normalize_theme(value: str | None) -> str:
+    """Tema guardado -> clave valida; lo desconocido o vacio cae al por defecto."""
+    key = (value or "").strip().lower()
+    return key if key in THEME_PALETTES else DEFAULT_THEME
+
+
+def next_theme(current: str | None) -> str:
+    """Siguiente tema del ciclo del boton."""
+    order = list(THEME_PALETTES)
+    return order[(order.index(normalize_theme(current)) + 1) % len(order)]
+
+
+COLORS = THEME_PALETTES[DEFAULT_THEME].copy()
 
 
 def _widget_bg(widget) -> str:

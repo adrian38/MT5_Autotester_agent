@@ -649,7 +649,7 @@ requirement changes or a debt item is opened/closed.
 - **FR-1.12.7** Symbol/TF overrides saved via the UI MUST be persisted in
   `seed_overrides` and applied both at seed evaluation time and at UBS generation
   time.
-- **FR-1.12.8** The UI MUST support light and dark themes. All input widgets
+- **FR-1.12.8** The UI MUST support light violeta (default), light and dark themes. All input widgets
   (Entry, Combobox, Spinbox, Radiobutton) MUST use the theme foreground/background
   colours defined in `COLORS` — no system-default white backgrounds on dark mode.
 - **FR-1.12.9** UI state (paths, thresholds, theme, multiterminal profiles) MUST

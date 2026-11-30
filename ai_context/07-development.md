@@ -190,7 +190,7 @@ For UI changes:
 - Start `python app_ui.py`.
 - Exercise the changed panel manually.
 - Verify long-running actions keep the UI responsive.
-- Check both light and dark theme if colors/layout changed.
+- Check light violeta, light and dark themes if colors/layout changed.
 
 For packaging changes:
 
