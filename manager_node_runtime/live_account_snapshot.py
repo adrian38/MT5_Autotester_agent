@@ -500,7 +500,12 @@ class _AccountSnapshotMixin(_SnapshotBatchMixin):
             }
         finally:
             mt5.shutdown()
-            self._close_terminal_pids(launched)
+            # Cierre ordenado, que **espera** a que el proceso desaparezca.
+            # Con `taskkill /F` a secas la restauración, un instante después,
+            # aún veía viva la terminal de la última cuenta, la daba por
+            # abierta de antes y la dejaba abierta al acabar: RoboForex, cinco
+            # sondeos seguidos el 2026-11-30 desde las 10:52.
+            self._close_terminal_pids_gracefully(launched)
 
     def _run_account_snapshot(self, request: dict[str, Any], snapshot_id: str) -> None:
         paused = False
