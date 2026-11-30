@@ -312,9 +312,12 @@ class LiveAuditTerminalTests(LiveAuditTestBase, unittest.TestCase):
         # `_close_terminal_pids_gracefully`, para los que ignoran WM_CLOSE.
         # La auditoria vive repartida en varios modulos; la guarda los revisa
         # todos para que dividir el fichero no la apague en silencio.
+        # El sondeo de cuentas (`live_account*.py`) también abre y cierra
+        # terminales: fuera de la guarda, su `taskkill /F` dejaba abierta la
+        # terminal restaurada de RoboForex el 2026-11-30.
+        runtime = PROJECT_ROOT / "manager_node_runtime"
         modules = sorted(
-            (PROJECT_ROOT / "manager_node_runtime")
-            .glob("live_audit*.py")
+            [*runtime.glob("live_audit*.py"), *runtime.glob("live_account*.py")]
         )
         self.assertGreaterEqual(len(modules), 2, msg=str(modules))
         sources = {path.name: path.read_text(encoding="utf-8") for path in modules}
