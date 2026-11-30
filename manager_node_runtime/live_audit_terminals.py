@@ -361,6 +361,8 @@ class LiveAuditTerminalsMixin(_LoginRetryMixin):
             path = str(profile.get("mt5_path") or "")
             before = self._terminal_pids_for_path(path)
             error = self._initialize_for_login(mt5, path, login, password, server, before)
+            if not error:
+                error = self._foreign_terminal_error(mt5, profile, path, before)
             if error:
                 errors.append(f"{Path(path).parent.name}: {error}")
                 continue
