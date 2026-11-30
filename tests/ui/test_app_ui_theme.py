@@ -1,5 +1,12 @@
 import unittest
 
+from ui.app_base import (
+    LIGHT_COLORS,
+    LIGHT_RED_COLORS,
+    THEMES,
+    next_theme,
+    normalize_theme,
+)
 from ui.app_chrome import AppChromeMixin
 
 
@@ -85,6 +92,28 @@ class ThemeToggleTests(unittest.TestCase):
 
         self.assertEqual(chrome.theme_mode.get(), "light")
         self.assertIn("_show_section:configuracion", chrome.calls)
+
+
+class ThemeCycleTests(unittest.TestCase):
+    def test_button_cycles_light_light_red_dark(self):
+        self.assertEqual(next_theme("light"), "light-red")
+        self.assertEqual(next_theme("light-red"), "dark")
+        self.assertEqual(next_theme("dark"), "light")
+
+    def test_button_text_names_the_next_theme(self):
+        chrome = DummyChrome()
+        chrome.theme_mode.set("light-red")
+
+        self.assertEqual(chrome._theme_button_text(), "Modo dark")
+
+    def test_unknown_saved_theme_falls_back_to_light(self):
+        self.assertEqual(normalize_theme(" Light-Red "), "light-red")
+        self.assertEqual(normalize_theme("solarized"), "light")
+        self.assertEqual(normalize_theme(None), "light")
+
+    def test_light_red_palette_has_every_key_of_light(self):
+        self.assertEqual(set(LIGHT_RED_COLORS), set(LIGHT_COLORS))
+        self.assertEqual(set(THEMES["light-red"]), set(THEMES["dark"]))
 
 
 if __name__ == "__main__":

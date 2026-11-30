@@ -156,6 +156,70 @@ DARK_COLORS = {
     "tree_even": "#111827",
 }
 
+# Variante clara con acento rojo: misma estructura que LIGHT_COLORS, con las
+# superficies teñidas de rosa y el acento (navegación activa, CTA, "Engine
+# Ready") en rojo. `danger` se mantiene en un granate distinto del acento para
+# que un error siga leyéndose como error y no como un botón más.
+LIGHT_RED_COLORS = {
+    "bg": "#fff8f8",
+    "sidebar_bg": "#ffffff",
+    "topbar_bg": "#ffffff",
+    "panel": "#ffffff",
+    "panel_alt": "#fdeeee",
+    "panel_high": "#fbdcdc",
+    "panel_highest": "#f8d0d0",
+    "text": "#2b1215",
+    "muted": "#57474a",
+    "border": "#d8c2c4",
+    "primary": "#3b0d12",
+    "primary_text": "#ffffff",
+    "primary_container": "#5c1a22",
+    "primary_hover_text": "#ffffff",
+    "on_primary_container": "#d4a5ab",
+    "accent": "#b91c1c",
+    "accent_hover": "#991b1b",
+    "accent_soft": "#fecaca",
+    "accent_soft_text": "#991b1b",
+    "danger": "#9f1239",
+    "danger_soft": "#ffe4e6",
+    "log_bg": "#2a1418",
+    "log_text": "#e7d3d5",
+    "log_info": "#4edea3",
+    "log_error": "#fca5a5",
+    "log_debug": "#f5e6e8",
+    "log_muted": "#b39a9e",
+    "nav_active_bg": "#fecaca",
+    "nav_active_text": "#991b1b",
+    "nav_inactive_text": "#57474a",
+    "nav_hover_bg": "#fbdcdc",
+    "entry_bg": "#ffffff",
+    "tree_bg": "#ffffff",
+    "tree_odd": "#fff5f5",
+    "tree_even": "#ffffff",
+}
+
+# Temas disponibles, en el orden en que los recorre el botón de la barra
+# lateral. `ui_settings.ini` guarda la clave (`theme=light-red`).
+THEMES = {
+    "light": LIGHT_COLORS,
+    "light-red": LIGHT_RED_COLORS,
+    "dark": DARK_COLORS,
+}
+FALLBACK_THEME = "light"
+
+
+def normalize_theme(value: str | None) -> str:
+    """Clave de tema válida para `value`; lo desconocido cae en `FALLBACK_THEME`."""
+    key = (value or "").strip().lower()
+    return key if key in THEMES else FALLBACK_THEME
+
+
+def next_theme(current: str | None) -> str:
+    """Tema que sigue a `current` en el ciclo del botón."""
+    order = list(THEMES)
+    return order[(order.index(normalize_theme(current)) + 1) % len(order)]
+
+
 COLORS = LIGHT_COLORS.copy()
 
 

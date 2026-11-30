@@ -6,7 +6,7 @@ from tkinter import ttk
 
 from tkinter import messagebox
 
-from ui.app_base import COLORS
+from ui.app_base import COLORS, next_theme
 from ui.app_widgets import _ButtonImageCache, _CornerImageCache
 from ui.app_widgets import RoundedButton, RoundedCard
 
@@ -362,14 +362,14 @@ class AppChromeMixin:
         ).grid(row=1, column=0, sticky="w")
 
     def _theme_button_text(self) -> str:
-        return "Modo light" if self.theme_mode.get() == "dark" else "Modo dark"
+        return f"Modo {next_theme(self.theme_mode.get())}"
 
     def _toggle_theme(self) -> None:
         if self.process and self.process.poll() is None:
             messagebox.showwarning("Proceso activo", "Espera a que termine el proceso antes de cambiar el tema.")
             return
         section = self.current_section
-        self.theme_mode.set("light" if self.theme_mode.get() == "dark" else "dark")
+        self.theme_mode.set(next_theme(self.theme_mode.get()))
         self._apply_theme_palette()
         _CornerImageCache._store.clear()
         _ButtonImageCache._store.clear()

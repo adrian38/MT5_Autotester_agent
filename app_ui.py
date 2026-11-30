@@ -67,6 +67,9 @@ from ui.app_base import (  # noqa: F401
     CONSOLE_MAX_LINES,
     DARK_COLORS,
     LIGHT_COLORS,
+    LIGHT_RED_COLORS,
+    THEMES,
+    normalize_theme,
     LOCAL_FILE_FALLBACK_ROOTS,
     NO_WINDOW,
     OUTPUT_DRAIN_BUSY_INTERVAL_MS,
@@ -178,8 +181,7 @@ class MT5AutotesterUI(
         self._restart_requested = False
 
     def _init_configured_state(self, ui_settings, saved_paths, saved_general, saved_multi) -> None:
-        saved_theme = saved_general.get("theme", "light").strip().lower()
-        self.theme_mode = tk.StringVar(value="dark" if saved_theme == "dark" else "light")
+        self.theme_mode = tk.StringVar(value=normalize_theme(saved_general.get("theme")))
         self._apply_theme_palette()
 
         self._init_path_vars(saved_paths, saved_general)
@@ -274,7 +276,7 @@ class MT5AutotesterUI(
 
     def _apply_theme_palette(self) -> None:
         COLORS.clear()
-        COLORS.update(DARK_COLORS if self.theme_mode.get() == "dark" else LIGHT_COLORS)
+        COLORS.update(THEMES[normalize_theme(self.theme_mode.get())])
 
     def _apply_window_icon(self) -> None:
         # Busca el icono junto al ejecutable (instalación) o junto al fuente (dev) o en assets/

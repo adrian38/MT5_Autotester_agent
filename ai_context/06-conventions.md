@@ -58,7 +58,9 @@
 - `ToggleSwitch` — on/off toggle
 - `ToolTip` — hover tooltip; access via `self._tooltip_cls(widget, text)`
 
-`LIGHT_COLORS` and `DARK_COLORS` are the theme source of truth. Always read
+`LIGHT_COLORS`, `LIGHT_RED_COLORS` and `DARK_COLORS` (registered in `THEMES`,
+ui/app_base.py) are the theme source of truth; a new theme must define every key
+of `LIGHT_COLORS`. Always read
 colours through `self.colors["key"]` in mixin methods.
 
 ### Button types
