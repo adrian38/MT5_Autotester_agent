@@ -192,6 +192,10 @@ runtime valida secuencialmente todas las terminales del pool con la API MT5 y
 exige login, servidor y conexión exactos antes de lanzar ningún backtest. El
 resultado lo registra en `tester_execution.terminal_validations`.
 
+Con multiterminal desactivado se confirma cuenta, servidor y conexión en la
+sesión ya abierta al seleccionar la terminal principal. Se cierra esa sesión
+para que el runner arranque con su INI, sin abrirla para una segunda validación.
+
 El proceso embebido corre como el usuario Windows que sí puede leer los data
 dirs. Toma offsets de `<data_dir>/logs/*.log` antes de validar, copia solamente
 lo añadido durante la auditoría a `logs/main_journal_<terminal>.txt` al terminar

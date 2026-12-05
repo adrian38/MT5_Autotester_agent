@@ -225,6 +225,28 @@ class LiveAuditTerminalTests(LiveAuditTestBase, unittest.TestCase):
             "Server": payload["tester_server"], "KeepPrivate": "1",
         })
 
+    def test_single_terminal_verifies_the_open_session_without_reopening_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _owner, controller = self._controller(root, "idle")
+            profile = {"name": "Principal", "mt5_path": "C:/Vantage/terminal64.exe", "data_dir": str(root)}
+            mt5 = unittest.mock.Mock()
+            payload = {**request(), "use_multiterminal": False}
+            mt5.account_info.return_value = SimpleNamespace(login=222, server=payload["tester_server"])
+            mt5.terminal_info.return_value = SimpleNamespace(connected=True)
+            controller._login_terminal = unittest.mock.Mock(return_value=(mt5, "Terminal.1", profile, {42}))
+            controller._close_terminal_pids_gracefully = unittest.mock.Mock()
+            controller._verify_tester_terminals = unittest.mock.Mock()
+            controller._update = unittest.mock.Mock()
+            terminals = controller._prepare_tester_terminals(payload, [root / "a.set", root / "b.set"])
+
+        self.assertEqual(terminals.profiles, [("Terminal.1", profile)])
+        self.assertTrue(terminals.validations[0]["verified"])
+        controller._login_terminal.assert_called_once()
+        controller._verify_tester_terminals.assert_not_called()
+        mt5.shutdown.assert_called_once()
+        controller._close_terminal_pids_gracefully.assert_called_once_with({42})
+
     def test_tester_login_is_confirmed_independently_in_every_selected_terminal(self) -> None:
         controller = LiveAuditController(FakeOwner("idle"), Path(tempfile.gettempdir()))
         initialized: list[str] = []

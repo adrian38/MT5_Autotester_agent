@@ -173,17 +173,23 @@ class LiveAuditTesterMixin:
         tester_mt5, tester_section, tester_profile, tester_pids = self._login_terminal(
             request["tester_login"], request["tester_password"], request["tester_server"]
         )
-        tester_mt5.shutdown()
-        # Cierre ordenado, no `taskkill /F`: este terminal es el que el pipeline
-        # reutiliza para cada backtest. Matarlo antes de que MT5 guarde su
-        # configuración le borra la cuenta y el Strategy Tester se queda en
-        # «not synchronized with trade server» para siempre.
-        self._close_terminal_pids_gracefully(tester_pids)
-        selected_profiles = self._tester_terminal_pool(tester_section, tester_profile, len(set_files))
+        single_terminal = not request.get("use_multiterminal")
+        try:
+            validations = [self._validate_open_tester_terminal(
+                tester_mt5, tester_section, tester_profile, request,
+            )] if single_terminal else []
+        finally:
+            tester_mt5.shutdown()
+            # Deja que MT5 guarde su configuración antes del arranque con el INI.
+            self._close_terminal_pids_gracefully(tester_pids)
+        selected_profiles = [(tester_section, tester_profile)] if single_terminal else (
+            self._tester_terminal_pool(tester_section, tester_profile, len(set_files))
+        )
         if not selected_profiles:
             raise ValueError("No hay terminales habilitadas para ejecutar el Strategy Tester")
         journal_snapshot = self._main_journal_snapshot(selected_profiles)
-        validations = self._verify_tester_terminals(request, selected_profiles)
+        if not single_terminal:
+            validations = self._verify_tester_terminals(request, selected_profiles)
         verified_summary = ", ".join(
             f"{row['terminal']} → {row['login']} ({row['server']})"
             for row in validations
@@ -199,6 +205,22 @@ class LiveAuditTesterMixin:
                 str(profile.get("mt5_path") or "") for _section, profile in selected_profiles
             ]
         return _TesterTerminals(selected_profiles, tester_profile, journal_snapshot, validations)
+
+    def _validate_open_tester_terminal(
+        self, mt5: Any, section: str, profile: dict[str, str], request: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Confirma la cuenta del tester mientras sigue abierta la terminal principal."""
+        login, server = str(request["tester_login"]), str(request["tester_server"])
+        actual_login, actual_server, connected = self._settled_account(
+            mt5, login, server, self.tester_login_settle_seconds,
+        )
+        name = str(profile.get("name") or section)
+        if actual_login != login or actual_server.casefold() != server.casefold() or not connected:
+            raise RuntimeError(f"{name} no confirmó la cuenta tester {login} ({server}).")
+        return {
+            "section": section, "terminal": name, "login": actual_login, "server": actual_server,
+            "connected": connected, "verified": True, "error": None,
+        }
 
     def _write_terminal_config(
         self, request: dict[str, Any], work: Path, terminals: _TesterTerminals
