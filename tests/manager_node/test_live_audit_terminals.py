@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import configparser
 import sys
 import tempfile
 import time
 import unittest
 import unittest.mock
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+from backtest import experts
 from manager_node_runtime.live_audit import LiveAuditController
 from manager_node_runtime.live_audit_helpers import normalize_request
 from tests import PROJECT_ROOT
@@ -201,6 +203,27 @@ class LiveAuditTerminalTests(LiveAuditTestBase, unittest.TestCase):
             touched = controller.real_account_terminals["9"]
 
         self.assertEqual([row["section"] for row in touched], ["Terminal.2", "Terminal.3"])
+
+    def test_tester_launch_ini_requests_saving_the_tester_password(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _owner, controller = self._controller(root, "idle")
+            payload = request()
+            today = datetime.now(timezone.utc)
+            path = controller._write_tester_template(payload, {}, root, today - timedelta(days=7), today)
+            template = configparser.ConfigParser(interpolation=None)
+            template.optionxform = str
+            template.read(path, encoding="utf-8")
+            with unittest.mock.patch.multiple(experts, REPORT_DIR=root, CONFIG_DIR=root):
+                launch_ini, _ = experts.create_ini("Example.ex5", 1, template)
+            generated = configparser.ConfigParser(interpolation=None)
+            generated.optionxform = str
+            generated.read(launch_ini, encoding="utf-8")
+
+        self.assertEqual(dict(generated["Common"]), {
+            "Login": payload["tester_login"], "Password": payload["tester_password"],
+            "Server": payload["tester_server"], "KeepPrivate": "1",
+        })
 
     def test_tester_login_is_confirmed_independently_in_every_selected_terminal(self) -> None:
         controller = LiveAuditController(FakeOwner("idle"), Path(tempfile.gettempdir()))

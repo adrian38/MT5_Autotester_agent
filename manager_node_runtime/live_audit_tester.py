@@ -150,7 +150,10 @@ class LiveAuditTesterMixin:
         template = configparser.ConfigParser(interpolation=None)
         template.optionxform = str
         template.read_dict({
-            "Common": {"Login": request["tester_login"], "Password": request["tester_password"], "Server": request["tester_server"]},
+            "Common": {
+                "Login": request["tester_login"], "Password": request["tester_password"],
+                "Server": request["tester_server"], "KeepPrivate": "1",
+            },
             "Tester": {
                 "Expert": "", "Symbol": "XAUUSD", "Period": "H1", "Model": "4",
                 "FromDate": period_start.strftime("%Y.%m.%d"), "ToDate": period_end.strftime("%Y.%m.%d"),
