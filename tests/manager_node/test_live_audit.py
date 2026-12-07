@@ -258,6 +258,28 @@ class LiveAuditEngineTests(LiveAuditTestBase, unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 controller.artifact_path("9", "old_run", "strategy.htm")
 
+    def test_artifact_path_keeps_serving_the_published_run_after_a_failed_retry(self) -> None:
+        """`audit-105` de AXI, 2026-12-07: el reintento fallido movió `audit_id`.
+
+        El manager seguía analizando el payload de la ejecución buena y el
+        nodo le negaba su HTML nativo; una ejecución sin payload no se abre.
+        """
+        with tempfile.TemporaryDirectory() as temp:
+            controller = LiveAuditController(FakeOwner("idle"), Path(temp))
+            controller.states["9"] = {
+                "audit_key": "9", "audit_id": "run_3", "status": "failed",
+                "last_payload": {"audit_id": "run_1"},
+            }
+            for run in ("run_1", "run_2", "run_3"):
+                reports = Path(temp) / "live_audits" / "audit_9" / run / "reports"
+                reports.mkdir(parents=True)
+                (reports / "real_account_mt5_report.html").write_text("report", encoding="utf-8")
+
+            for run in ("run_1", "run_3"):
+                self.assertTrue(controller.artifact_path("9", run, "real_account_mt5_report.html").is_file())
+            with self.assertRaises(FileNotFoundError):
+                controller.artifact_path("9", "run_2", "real_account_mt5_report.html")
+
     def test_real_history_waits_for_sync_and_recovers_open_before_period(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             controller = LiveAuditController(FakeOwner("idle"), Path(temp))
