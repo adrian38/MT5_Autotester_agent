@@ -258,6 +258,34 @@ class LiveAuditEngineTests(LiveAuditTestBase, unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 controller.artifact_path("9", "old_run", "strategy.htm")
 
+    def test_a_failed_run_leaves_only_the_folder_of_the_published_one(self) -> None:
+        """`audit-105` de AXI, 2026-12-07: cuatro carpetas de intentos fallidos.
+
+        El usuario pidió quedarse con la ejecución buena y borrar las malas.
+        """
+        with tempfile.TemporaryDirectory() as temp:
+            controller = LiveAuditController(FakeOwner("idle"), Path(temp))
+            controller._restore_terminals = lambda _request: []
+            root = Path(temp) / "live_audits" / "audit_9"
+            for run in ("run_1", "run_2"):
+                (root / run / "reports").mkdir(parents=True)
+                (root / run / "runner.log").write_text("log", encoding="utf-8")
+            controller.states["9"] = {
+                "audit_key": "9", "audit_id": "run_2", "status": "finalizing",
+                "error": "MT5 Model=4 volvio a bloquearse", "last_payload": {"audit_id": "run_1"},
+            }
+            controller._finish_run({"audit_key": "9"}, "run_2", "failed", False)
+
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["run_1"])
+            self.assertEqual(controller.states["9"]["status"], "failed")
+            self.assertIn("bloquearse", controller.states["9"]["error"])
+
+            # La ejecución que publicó su payload nunca se borra, aunque algo
+            # posterior la marque fallida (no poder reanudar el pipeline).
+            controller.states["9"].update(status="finalizing", audit_id="run_1")
+            controller._finish_run({"audit_key": "9"}, "run_1", "failed", False)
+            self.assertTrue((root / "run_1" / "runner.log").is_file())
+
     def test_artifact_path_keeps_serving_the_published_run_after_a_failed_retry(self) -> None:
         """`audit-105` de AXI, 2026-12-07: el reintento fallido movió `audit_id`.
 
