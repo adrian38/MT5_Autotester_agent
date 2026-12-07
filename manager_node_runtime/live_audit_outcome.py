@@ -13,6 +13,7 @@ comprobando una fraccion de lo que comprobaba.
 """
 from __future__ import annotations
 
+import shutil
 from datetime import datetime
 from typing import Any
 
@@ -137,6 +138,24 @@ class LiveAuditOutcomeMixin:
             raw["finished_at"] = utc_now()
             self._persist()
 
+    def _discard_unpublished_run(self, audit_key: str, audit_id: str) -> None:
+        """Borra la carpeta de un intento que no publicó payload.
+
+        Se queda sólo la de la ejecución buena (`last_payload`), que es la que
+        el manager analiza. El 2026-12-07 `audit-105` de AXI acumuló cuatro
+        carpetas de intentos fallidos junto a la buena, y el usuario pidió
+        quedarse con la buena y borrar las malas. El motivo del fallo no se
+        pierde: queda en `error` y `log_lines` del estado.
+        """
+        with self.lock:
+            payload = (self.states.get(audit_key) or {}).get("last_payload") or {}
+        if not audit_id or str(payload.get("audit_id") or "") == str(audit_id):
+            return
+        root = (self.runtime_dir / f"audit_{audit_key}").resolve()
+        work = (root / str(audit_id)).resolve()
+        if work.parent == root and work.is_dir():
+            shutil.rmtree(work, ignore_errors=True)
+
     def _finish_run(
         self, request: dict[str, Any], audit_id: str, terminal_status: str, paused_by_auditor: bool
     ) -> None:
@@ -156,5 +175,7 @@ class LiveAuditOutcomeMixin:
             except Exception as exc:
                 self._update(audit_key, "failed", f"La auditoría terminó, pero no se pudo reanudar: {exc}", str(exc), error=str(exc))
         self._close_audit_state(request, terminal_status, unrestored)
+        if terminal_status != "completed":
+            self._discard_unpublished_run(audit_key, audit_id)
         if getattr(self.owner, "queue", None):
             self.owner._schedule_queue_drain()
