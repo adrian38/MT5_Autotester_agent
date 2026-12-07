@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import shutil
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from .common import utc_now
@@ -139,36 +138,23 @@ class LiveAuditOutcomeMixin:
             raw["finished_at"] = utc_now()
             self._persist()
 
-    def _prune_unused_runs(self, audit_key: str) -> None:
-        """Borra las carpetas de ejecuciones que ya no usa nadie.
+    def _discard_unpublished_run(self, audit_key: str, audit_id: str) -> None:
+        """Borra la carpeta de un intento que no publicó payload.
 
-        Se llama al cerrar cada intento y sólo se queda entera la ejecución
-        publicada (`last_payload`), la que analiza el manager: la de un
-        intento fallido se borra ya, no en el siguiente. De las demás sólo se
-        conservan los `reports/manual_*.htm`: el manager los
-        busca ahí (`live_audit_manual_inherit._legacy_reports`) para reaplicar
-        reportes subidos antes de que guardara su propia copia. El usuario lo
-        pidió el 2026-12-07 tras ver cuatro intentos fallidos de `audit-105`
-        junto a la buena; ese día se barrieron 266 carpetas (830 MB) de los
-        cuatro agentes. El motivo de un fallo sigue en `error` y `log_lines`.
-        Nunca levanta: un fichero que Windows tenga bloqueado se queda para la
-        próxima, y el cierre del uso y la cola siguen.
+        Se queda sólo la de la ejecución buena (`last_payload`), que es la que
+        el manager analiza. El 2026-12-07 `audit-105` de AXI acumuló cuatro
+        carpetas de intentos fallidos junto a la buena, y el usuario pidió
+        quedarse con la buena y borrar las malas. El motivo del fallo no se
+        pierde: queda en `error` y `log_lines` del estado.
         """
         with self.lock:
-            raw = self.states.get(audit_key) or {}
-            payload = raw.get("last_payload") if isinstance(raw.get("last_payload"), dict) else {}
-            keep = str(payload.get("audit_id") or "")
-        root = (self.runtime_dir / f"audit_{audit_key}").resolve()
-        try:
-            runs = [run for run in root.iterdir() if run.is_dir() and run.name != keep]
-        except OSError:
+            payload = (self.states.get(audit_key) or {}).get("last_payload") or {}
+        if not audit_id or str(payload.get("audit_id") or "") == str(audit_id):
             return
-        for run in runs:
-            try:
-                if run.resolve().parent == root:
-                    _prune_run(run)
-            except OSError:
-                continue
+        root = (self.runtime_dir / f"audit_{audit_key}").resolve()
+        work = (root / str(audit_id)).resolve()
+        if work.parent == root and work.is_dir():
+            shutil.rmtree(work, ignore_errors=True)
 
     def _finish_run(
         self, request: dict[str, Any], audit_id: str, terminal_status: str, paused_by_auditor: bool
@@ -189,22 +175,7 @@ class LiveAuditOutcomeMixin:
             except Exception as exc:
                 self._update(audit_key, "failed", f"La auditoría terminó, pero no se pudo reanudar: {exc}", str(exc), error=str(exc))
         self._close_audit_state(request, terminal_status, unrestored)
-        self._prune_unused_runs(audit_key)
+        if terminal_status != "completed":
+            self._discard_unpublished_run(audit_key, audit_id)
         if getattr(self.owner, "queue", None):
             self.owner._schedule_queue_drain()
-
-
-def _prune_run(run: Path) -> None:
-    """Vacía la carpeta de una ejecución salvo sus reportes manuales."""
-    for child in run.iterdir():
-        if child.name == "reports" and child.is_dir():
-            for item in child.iterdir():
-                if not (item.is_file() and item.name.casefold().startswith("manual_")):
-                    shutil.rmtree(item, ignore_errors=True) if item.is_dir() else item.unlink(missing_ok=True)
-        else:
-            shutil.rmtree(child, ignore_errors=True) if child.is_dir() else child.unlink(missing_ok=True)
-    for empty in (run / "reports", run):
-        try:
-            empty.rmdir()
-        except OSError:
-            break
