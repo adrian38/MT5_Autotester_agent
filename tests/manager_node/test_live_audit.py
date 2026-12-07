@@ -258,25 +258,34 @@ class LiveAuditEngineTests(LiveAuditTestBase, unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 controller.artifact_path("9", "old_run", "strategy.htm")
 
-    def test_a_failed_run_leaves_only_the_folder_of_the_published_one(self) -> None:
-        """`audit-105` de AXI, 2026-12-07: cuatro carpetas de intentos fallidos.
+    def test_closing_a_run_leaves_only_the_published_one_and_old_manual_reports(self) -> None:
+        """`audit-105` de AXI, 2026-12-07: «si no se usan, bórralas».
 
-        El usuario pidió quedarse con la ejecución buena y borrar las malas.
+        Cuatro intentos fallidos junto a la buena, y semanas de ejecuciones
+        viejas que ya no sirve nadie. Los `manual_*.htm` viejos sí se leen:
+        el manager los reaplica desde ahí.
         """
         with tempfile.TemporaryDirectory() as temp:
             controller = LiveAuditController(FakeOwner("idle"), Path(temp))
             controller._restore_terminals = lambda _request: []
             root = Path(temp) / "live_audits" / "audit_9"
-            for run in ("run_1", "run_2"):
-                (root / run / "reports").mkdir(parents=True)
+            for run in ("run_0", "run_1", "run_2"):
+                (root / run / "reports" / "nested").mkdir(parents=True)
+                (root / run / "reports" / "strategy.htm").write_text("auto", encoding="utf-8")
                 (root / run / "runner.log").write_text("log", encoding="utf-8")
+            (root / "run_0" / "reports" / "manual_strategy.htm").write_text("manual", encoding="utf-8")
             controller.states["9"] = {
                 "audit_key": "9", "audit_id": "run_2", "status": "finalizing",
                 "error": "MT5 Model=4 volvio a bloquearse", "last_payload": {"audit_id": "run_1"},
             }
             controller._finish_run({"audit_key": "9"}, "run_2", "failed", False)
 
-            self.assertEqual(sorted(path.name for path in root.iterdir()), ["run_1"])
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["run_0", "run_1"])
+            self.assertEqual(
+                [path.name for path in (root / "run_0").rglob("*")],
+                ["reports", "manual_strategy.htm"],
+            )
+            self.assertTrue((root / "run_1" / "runner.log").is_file())
             self.assertEqual(controller.states["9"]["status"], "failed")
             self.assertIn("bloquearse", controller.states["9"]["error"])
 
@@ -284,7 +293,7 @@ class LiveAuditEngineTests(LiveAuditTestBase, unittest.TestCase):
             # posterior la marque fallida (no poder reanudar el pipeline).
             controller.states["9"].update(status="finalizing", audit_id="run_1")
             controller._finish_run({"audit_key": "9"}, "run_1", "failed", False)
-            self.assertTrue((root / "run_1" / "runner.log").is_file())
+            self.assertTrue((root / "run_1" / "reports" / "strategy.htm").is_file())
 
     def test_artifact_path_keeps_serving_the_published_run_after_a_failed_retry(self) -> None:
         """`audit-105` de AXI, 2026-12-07: el reintento fallido movió `audit_id`.
