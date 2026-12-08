@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from backtest.symbols import apply_symbol_suffix, load_symbol_suffix_universe
 from manager_node_runtime.manual_check import (
@@ -300,6 +301,38 @@ class ManualCheckQueueTests(unittest.TestCase):
             "pipeline": [{"action": "manual_check_ohlc"}, {"action": "manual_check_tick"}],
             "current_step_index": 1, "log_path": str(self.project / "trabajo.log"),
         }
+
+    def test_run_now_refuses_a_busy_node_without_enqueueing(self) -> None:
+        self._state("generation", "paused")
+        with mock.patch("manager_node_runtime.node_jobs_start.prepare_manual_check", return_value={}):
+            with self.assertRaisesRegex(RuntimeError, "ocupado"):
+                self.controller.start_manual_check({}, allow_queue=False)
+        self.assertEqual(self.controller.queue, [])
+
+    def test_stop_matches_the_check_without_touching_a_replacement_job(self) -> None:
+        self._state("manual_check", "paused")
+        self.controller.state["request"] = {"check_id": "actual"}
+        self.assertEqual(self.controller.stop_manual_check("anterior"), {"status": "not_current"})
+        self.assertEqual(self.controller.state["status"], "paused")
+        self.assertFalse(self.controller.stop_requested)
+
+        stopped = self.controller.stop_manual_check("actual")
+        self.assertEqual(stopped["status"], "stopped")
+        self.assertEqual(self.controller.stop_manual_check("actual"), {"status": "stopped"})
+
+    def test_stop_of_a_running_manual_check_terminates_only_its_process_tree(self) -> None:
+        self._state("manual_check", "running")
+        self.controller.state["request"] = {"check_id": "actual"}
+        self.controller.process = mock.Mock(pid=1234)
+        self.controller.process.poll.return_value = None
+        with (
+            mock.patch("manager_node_runtime.node_jobs_pipeline.os.name", "nt"),
+            mock.patch("manager_node_runtime.node_jobs_pipeline.subprocess.CREATE_NO_WINDOW", 0, create=True),
+            mock.patch("manager_node_runtime.node_jobs_pipeline.subprocess.run") as run,
+        ):
+            run.return_value.returncode = 0
+            self.assertEqual(self.controller.stop_manual_check("actual")["status"], "stopping")
+        self.assertEqual(run.call_args.args[0], ["taskkill", "/PID", "1234", "/T", "/F"])
 
     def test_a_failed_manual_check_frees_the_node(self) -> None:
         self._state("manual_check", "failed")
