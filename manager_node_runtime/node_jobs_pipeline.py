@@ -337,6 +337,19 @@ class JobPipelineMixin:
         except (OSError, subprocess.TimeoutExpired):
             process.terminate()
 
+    @staticmethod
+    def _terminate_manual_check_tree(process: subprocess.Popen[str]) -> None:
+        # MT5 se lanza sin consola; detener sólo el runner puede dejarlo vivo.
+        try:
+            result = subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError(f"No se pudo detener el árbol de procesos de MT5: {exc}") from exc
+        if result.returncode and process.poll() is None:
+            raise RuntimeError("No se pudo detener el árbol de procesos de MT5")
+
     def stop(self) -> dict[str, Any]:
         # La bandera se pone ANTES de pedir el bloqueo. Si el pipeline lo tiene
         # retenido descartando etapas vacias -minutos enteros en una reparacion de
@@ -371,12 +384,32 @@ class JobPipelineMixin:
                 self._persist()
                 return dict(self.state)
             self.pause_requested = False
-            self._terminate_current(process)
+            try:
+                if os.name == "nt" and self.state.get("job_type") == "manual_check":
+                    self._terminate_manual_check_tree(process)
+                else:
+                    self._terminate_current(process)
+            except RuntimeError:
+                self.stop_requested = False
+                raise
             self.state["status"] = "stopping"
             self._persist()
             return dict(self.state)
         finally:
             self.lock.release()
+
+    def stop_manual_check(self, check_id: str) -> dict[str, Any]:
+        if not check_id:
+            raise ValueError("Indica el identificador de la comprobación")
+        # La cola y el vigilante usan el mismo bloqueo al cambiar de trabajo.
+        with self.lock:
+            request = self.state.get("request") or {}
+            if self.state.get("job_type") != "manual_check" or request.get("check_id") != check_id:
+                return {"status": "not_current"}
+            status = self.state.get("status")
+            if status in {"running", "pausing", "paused"}:
+                return self.stop()
+            return {"status": status}
 
     def pause(self) -> dict[str, Any]:
         """Corta la etapa en curso conservando la posicion del pipeline."""

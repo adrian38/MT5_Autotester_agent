@@ -280,6 +280,16 @@ class NodeHandler(BaseHTTPRequestHandler):
         status, action, maximum = route
         return status, action(self._body(maximum))
 
+    def _dispatch_manual_check_post(self, controller) -> tuple[int, Any]:
+        if self.path == "/api/v1/jobs/manual-check":
+            return 202, controller.start_manual_check(self._body())
+        if self.path == "/api/v1/jobs/manual-check/run-now":
+            return 202, controller.start_manual_check(self._body(), allow_queue=False)
+        if self.path == "/api/v1/jobs/manual-check/stop":
+            check_id = str(self._body().get("check_id") or "")
+            return 202, controller.stop_manual_check(check_id)
+        return 404, {"error": "Ruta no encontrada"}
+
     def _dispatch_post(self) -> tuple[int, Any]:
         controller = self.server.controller
         if self.path == "/api/v1/application/restart":
@@ -295,8 +305,8 @@ class NodeHandler(BaseHTTPRequestHandler):
             return 202, controller.start_repair(self._body())
         if self.path == "/api/v1/jobs/regression":
             return 202, controller.start_regression(self._body())
-        if self.path == "/api/v1/jobs/manual-check":
-            return 202, controller.start_manual_check(self._body())
+        if self.path.startswith("/api/v1/jobs/manual-check"):
+            return self._dispatch_manual_check_post(controller)
         if self.path == "/api/v1/jobs/cleanup":
             return 202, controller.start_cleanup()
         if self.path == "/api/v1/jobs/stop":

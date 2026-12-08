@@ -396,7 +396,9 @@ class JobStartMixin:
         self._launch_step(0, command, cwd, log_path, first=True)
         return {**dict(self.state), "queued": False, "task_queue": self._queue_snapshot()}
 
-    def start_manual_check(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def start_manual_check(
+        self, payload: dict[str, Any], *, allow_queue: bool = True,
+    ) -> dict[str, Any]:
         """Comprobacion manual de las estrategias nuevas de un portafolio.
 
         El area de trabajo se prepara aqui aunque la tarea acabe encolada: un
@@ -406,6 +408,8 @@ class JobStartMixin:
         with self.lock:
             request = prepare_manual_check(self.config, self.runtime_dir, payload)
             if self._busy() or self.queue:
+                if not allow_queue:
+                    raise RuntimeError("El agente está ocupado; termina su trabajo antes de ejecutar la fase 2")
                 return self._enqueue(
                     "manual_check", request,
                     f"Portafolio #{request['portfolio_id']} · comprobación manual de "
