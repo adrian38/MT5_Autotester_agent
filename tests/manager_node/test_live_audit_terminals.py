@@ -238,7 +238,10 @@ class LiveAuditTerminalTests(LiveAuditTestBase, unittest.TestCase):
             controller._close_terminal_pids_gracefully = unittest.mock.Mock()
             controller._verify_tester_terminals = unittest.mock.Mock()
             controller._update = unittest.mock.Mock()
-            terminals = controller._prepare_tester_terminals(payload, [root / "a.set", root / "b.set"])
+            sets = [root / "a.set", root / "b.set"]
+            for path in sets:
+                path.write_text("StartLots=0.01", encoding="utf-8")
+            terminals = controller._prepare_tester_terminals(payload, sets)
 
         self.assertEqual(terminals.profiles, [("Terminal.1", profile)])
         self.assertTrue(terminals.validations[0]["verified"])

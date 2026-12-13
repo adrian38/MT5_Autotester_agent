@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from backtest.portfolio_experts import has_market_experts
+
 from .live_audit_helpers import _redact_runner_output
 from .live_audit_login_retry import _LoginRetryMixin
 
@@ -118,6 +120,7 @@ class LiveAuditTerminalsMixin(_LoginRetryMixin):
 
     def _tester_terminal_pool(
         self, preferred_section: str, preferred_profile: dict[str, str], set_count: int,
+        *, market_experts: set[str] | None = None,
     ) -> list[tuple[str, dict[str, str]]]:
         """Selecciona hasta un terminal habilitado por set, priorizando el ya validado."""
         # Es la misma semántica que la UI/run_tests: con más de un worker las
@@ -131,6 +134,12 @@ class LiveAuditTerminalsMixin(_LoginRetryMixin):
             ) else 1
         )
         unique = self._unique_terminal_paths(profiles)
+        if market_experts:
+            unique = [
+                (section, profile) for section, profile in unique
+                if profile.get("experts_root")
+                and has_market_experts(Path(profile["experts_root"]).expanduser(), market_experts)
+            ]
         limit = max(0, set_count)
         worker_limit = self._multiterminal_worker_limit()
         if worker_limit:

@@ -31,6 +31,7 @@ from backtest.reports import (
     ini_symbol_missing_from_universe,
     load_universe_symbols,
 )
+from backtest.portfolio_experts import has_market_experts, market_set, required_market_experts
 from backtest.runner import run_jobs_parallel, run_test
 from backtest.symbols import load_symbol_suffix_universe, parse_symbol_map
 from backtest.terminals import (
@@ -137,10 +138,31 @@ def terminal_profiles_for_run(
     configured_profiles = _profiles_on_expected_server(args, configured_profiles, logger)
     if not configured_profiles:
         return 1
+    if getattr(args, "portfolio_experts", False):
+        try:
+            configured_profiles = _market_terminal_pool(args, configured_profiles)
+        except (OSError, ValueError) as exc:
+            logger.write(f"ERROR: {exc}")
+            return 1
     worker_limit = args.max_workers if args.max_workers > 0 else len(configured_profiles)
     terminal_profiles = configured_profiles[: max(1, min(worker_limit, len(configured_profiles)))]
     log_runner_diagnostics(logger, "AFTER_PROFILE_LOAD", terminal_profiles)
     return terminal_profiles
+
+
+def _market_terminal_pool(
+    args: argparse.Namespace, profiles: list[TerminalProfile],
+) -> list[TerminalProfile]:
+    set_dir = Path(args.set_dir).expanduser() if args.set_dir else None
+    sets = load_set_files(set_dir, args.set_file, recursive=args.recursive)
+    required = required_market_experts(sets)
+    if not required:
+        return profiles
+    candidates = profiles[:1] if args.max_workers == 1 else profiles
+    eligible = [profile for profile in candidates if has_market_experts(profile.experts_root, required)]
+    if not eligible:
+        raise ValueError(f"Ninguna terminal seleccionada tiene todos los asesores de Market: {', '.join(sorted(required))}")
+    return eligible
 
 
 def _profiles_on_expected_server(
@@ -351,11 +373,13 @@ def build_jobs(
     args: argparse.Namespace, experts: list[str], set_files: list[Path], logger: RunLogger
 ) -> list[BacktestJob]:
     """Cola de backtests: un set por trabajo, o un EA por trabajo."""
-    raw_jobs: list[tuple[str, Path | None]] = (
-        [(experts[0], set_file) for set_file in set_files]
-        if set_files
-        else [(expert, None) for expert in experts]
-    )
+    raw_jobs: list[tuple[str, Path | None]] = [(expert, None) for expert in experts]
+    if set_files:
+        use_market = getattr(args, "portfolio_experts", False)
+        raw_jobs = []
+        for set_file in set_files:
+            selected = market_set(set_file) if use_market else None
+            raw_jobs.append((selected.expert if selected else experts[0], set_file))
     jobs = [
         BacktestJob(index, expert, set_file)
         for index, (expert, set_file) in enumerate(raw_jobs, start=1)
