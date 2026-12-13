@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import configparser
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import subprocess
 import sys
@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from backtest.parallel import runner_failure_summary
+from backtest.portfolio_experts import market_set_from_text, required_market_experts
 
 from .live_audit_helpers import audit_set_name, _member_strategy_id, _metric_number, _read_set_text, _redact_log_files, _redact_runner_output
 from .live_audit_symbols import normalize_live_audit_set_symbols
@@ -106,25 +107,39 @@ class LiveAuditTesterMixin:
         source = self._resolve_set(str(member.get("set_path") or member.get("set_id") or ""))
         text, set_encoding = _read_set_text(source)
         lots = self._tester_lot(member, volume_rules)
-        text = self._set_value(text, "StartLots", f"{lots[1]:.8f}".rstrip("0").rstrip("."))
-        text = self._set_value(text, *AUDIT_EVERY_TICK)
-        text = normalize_live_audit_set_symbols(
-            text, request["tester_server"], broker_symbols, request["tester_login"]
-        )
+        selected = market_set_from_text(text)
+        if selected:
+            if not math.isclose(selected.lot, lots[1], rel_tol=0, abs_tol=1e-9):
+                raise ValueError(f"{source.name}: el lote fijo de Market no coincide con el lote del tester ({lots[1]:g})")
+            symbol_field = normalize_live_audit_set_symbols(
+                f"Symbol={selected.symbol}", request["tester_server"], broker_symbols, request["tester_login"],
+            )
+            text = replace(selected, symbol=symbol_field.split("=", 1)[1]).annotate(text)
+        else:
+            text = self._set_value(text, "StartLots", f"{lots[1]:.8f}".rstrip("0").rstrip("."))
+            text = self._set_value(text, *AUDIT_EVERY_TICK)
+            text = normalize_live_audit_set_symbols(
+                text, request["tester_server"], broker_symbols, request["tester_login"],
+            )
         work = sets_dir.parent
         target = sets_dir / audit_set_name(
             index, source.name, sets_dir, work / "reports", work / "configs"
         )
         target.write_text(text, encoding=set_encoding, newline="\n")
         runtime_text, _runtime_encoding = _read_set_text(target)
-        try:
-            runtime_lot = float(self._set_parameter(runtime_text, "StartLots"))
-        except (TypeError, ValueError):
-            runtime_lot = None
+        runtime_lot = selected.lot if selected else self._runtime_lot(runtime_text)
         artifact = self._member_lot_artifact(
             member, request, source, target, runtime_text, runtime_lot, lots
         )
+        if selected:
+            artifact["market_expert"] = selected.filename
         return target, {"member": member, "artifact": artifact}
+
+    def _runtime_lot(self, text: str) -> float | None:
+        try:
+            return float(self._set_parameter(text, "StartLots"))
+        except (TypeError, ValueError):
+            return None
 
     def _prepare_member_sets(
         self, request: dict[str, Any], members: list[dict[str, Any]], sets_dir: Path
@@ -176,8 +191,14 @@ class LiveAuditTesterMixin:
         # configuración le borra la cuenta y el Strategy Tester se queda en
         # «not synchronized with trade server» para siempre.
         self._close_terminal_pids_gracefully(tester_pids)
-        selected_profiles = self._tester_terminal_pool(tester_section, tester_profile, len(set_files))
+        required = required_market_experts(set_files)
+        pool_options = {"market_experts": required} if required else {}
+        selected_profiles = self._tester_terminal_pool(
+            tester_section, tester_profile, len(set_files), **pool_options,
+        )
         if not selected_profiles:
+            if required:
+                raise ValueError(f"Faltan asesores de Market en el pool de auditoría: {', '.join(sorted(required))}")
             raise ValueError("No hay terminales habilitadas para ejecutar el Strategy Tester")
         journal_snapshot = self._main_journal_snapshot(selected_profiles)
         validations = self._verify_tester_terminals(request, selected_profiles)
@@ -232,6 +253,8 @@ class LiveAuditTesterMixin:
             "--infer-tester-from-set", "--prefer-set-path-timeframe", "--model", "4",
             "--from-date", period_start.strftime("%Y.%m.%d"), "--to-date", period_end.strftime("%Y.%m.%d"),
         ]
+        if required_market_experts(set_files):
+            command.append("--portfolio-experts")
         for set_file in set_files:
             command.extend(["--set-file", str(set_file)])
         return command
