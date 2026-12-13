@@ -31,7 +31,7 @@ from backtest.reports import (
     ini_symbol_missing_from_universe,
     load_universe_symbols,
 )
-from backtest.portfolio_experts import has_market_experts, market_set, required_market_experts
+from backtest.portfolio_experts import market_expert_name, market_set, required_market_experts, require_principal_market_terminal
 from backtest.runner import run_jobs_parallel, run_test
 from backtest.symbols import load_symbol_suffix_universe, parse_symbol_map
 from backtest.terminals import (
@@ -122,12 +122,16 @@ def terminal_profiles_for_run(
     args: argparse.Namespace, logger: RunLogger
 ) -> list[TerminalProfile] | int:
     """Terminales habilitadas para el modo multiterminal."""
-    if not args.multi_terminal:
-        return []
     try:
-        configured_profiles = load_terminal_profiles(
-            Path(args.terminals_config).expanduser(),
-            ignore_enabled=args.max_workers > 1,
+        required = _market_experts_for_run(args)
+        if not args.multi_terminal:
+            if getattr(args, "portfolio_experts", False):
+                raise ValueError("Los portafolios manuales requieren los perfiles de terminal (--multi-terminal)")
+            return []
+        config_path = Path(args.terminals_config).expanduser()
+        configured_profiles = (
+            [require_principal_market_terminal(config_path, required)] if required
+            else load_terminal_profiles(config_path, ignore_enabled=args.max_workers > 1)
         )
     except (OSError, ValueError) as exc:
         logger.write(f"ERROR: {exc}")
@@ -138,31 +142,37 @@ def terminal_profiles_for_run(
     configured_profiles = _profiles_on_expected_server(args, configured_profiles, logger)
     if not configured_profiles:
         return 1
-    if getattr(args, "portfolio_experts", False):
-        try:
-            configured_profiles = _market_terminal_pool(args, configured_profiles)
-        except (OSError, ValueError) as exc:
-            logger.write(f"ERROR: {exc}")
-            return 1
     worker_limit = args.max_workers if args.max_workers > 0 else len(configured_profiles)
     terminal_profiles = configured_profiles[: max(1, min(worker_limit, len(configured_profiles)))]
     log_runner_diagnostics(logger, "AFTER_PROFILE_LOAD", terminal_profiles)
     return terminal_profiles
 
 
-def _market_terminal_pool(
-    args: argparse.Namespace, profiles: list[TerminalProfile],
-) -> list[TerminalProfile]:
+def _market_experts_for_run(args: argparse.Namespace) -> set[str]:
+    if not getattr(args, "portfolio_experts", False):
+        return set()
     set_dir = Path(args.set_dir).expanduser() if args.set_dir else None
     sets = load_set_files(set_dir, args.set_file, recursive=args.recursive)
-    required = required_market_experts(sets)
+    return required_market_experts(sets)
+
+
+def pin_direct_market_test(
+    args: argparse.Namespace, profiles: list[TerminalProfile], experts: list[str], logger: RunLogger,
+) -> list[TerminalProfile] | int:
+    """Keep directly selected Market advisors on the same terminal as portfolio sets."""
+    required = {name for expert in experts if (name := market_expert_name(expert))}
     if not required:
         return profiles
-    candidates = profiles[:1] if args.max_workers == 1 else profiles
-    eligible = [profile for profile in candidates if has_market_experts(profile.experts_root, required)]
-    if not eligible:
-        raise ValueError(f"Ninguna terminal seleccionada tiene todos los asesores de Market: {', '.join(sorted(required))}")
-    return eligible
+    try:
+        principal = require_principal_market_terminal(Path(args.terminals_config).expanduser(), required)
+    except (OSError, ValueError) as exc:
+        logger.write(f"ERROR: {exc}")
+        return 1
+    profiles = _profiles_on_expected_server(args, [principal], logger)
+    if not profiles:
+        return 1
+    args.multi_terminal = True
+    return profiles
 
 
 def _profiles_on_expected_server(
@@ -373,17 +383,14 @@ def build_jobs(
     args: argparse.Namespace, experts: list[str], set_files: list[Path], logger: RunLogger
 ) -> list[BacktestJob]:
     """Cola de backtests: un set por trabajo, o un EA por trabajo."""
-    raw_jobs: list[tuple[str, Path | None]] = [(expert, None) for expert in experts]
     if set_files:
-        use_market = getattr(args, "portfolio_experts", False)
-        raw_jobs = []
-        for set_file in set_files:
-            selected = market_set(set_file) if use_market else None
-            raw_jobs.append((selected.expert if selected else experts[0], set_file))
-    jobs = [
-        BacktestJob(index, expert, set_file)
-        for index, (expert, set_file) in enumerate(raw_jobs, start=1)
-    ]
+        manual = getattr(args, "portfolio_experts", False)
+        jobs = []
+        for index, set_file in enumerate(set_files, start=1):
+            selected = market_set(set_file) if manual else None
+            jobs.append(BacktestJob(index, selected.expert if selected else experts[0], set_file, manual_default=manual and selected is None))
+    else:
+        jobs = [BacktestJob(index, expert, None) for index, expert in enumerate(experts, start=1)]
     logger.write(f"DIAG JOBS_READY jobs={len(jobs)} multi_terminal={'si' if args.multi_terminal else 'no'}")
     return jobs
 

@@ -28,7 +28,7 @@ from backtest.symbols import (
     read_set_text,
     validate_set_symbol,
 )
-from backtest.portfolio_experts import market_set, market_set_from_text
+from backtest.portfolio_experts import manual_default_expert, market_expert_name, market_set, market_set_from_text
 from backtest.reports import delete_test_artifacts
 from backtest.terminals import (
     profile_data_dir,
@@ -138,6 +138,8 @@ def job_uses_profile_ubs_expert(job: BacktestJob) -> bool:
     return not str(job.expert or "").strip()
 
 def profile_expert_for_job(profile: TerminalProfile, job: BacktestJob, set_mode: bool) -> str:
+    if job.manual_default:
+        return expert_from_cli_value(str(manual_default_expert(profile)), profile.experts_root)
     if set_mode and job_uses_profile_ubs_expert(job) and profile.ubs_ex5_file:
         return expert_from_cli_value(str(profile.ubs_ex5_file), profile.experts_root)
     return job.expert
@@ -332,7 +334,7 @@ def _prepare_tester_config(
     config.read_dict({section: dict(template[section]) for section in template.sections()})
     ensure_tester_defaults(config)
     config["Tester"]["Expert"] = normalize_expert_for_tester(expert_path)
-    selected = market_set(set_file) if set_file and expert_path.startswith("Market\\") else None
+    selected = market_set(set_file) if set_file and market_expert_name(expert_path) else None
     inferred_fields = (
         {"Symbol": selected.symbol, "Period": selected.timeframe}
         if selected else infer_tester_fields_from_set(set_file) if infer_tester_from_set else {}
@@ -428,7 +430,7 @@ def validate_terminal_profiles(
         if not dry_run and (not profile.experts_root.exists() or not profile.experts_root.is_dir()):
             errors.append(f"{prefix}: carpeta Experts invalida: {profile.experts_root}")
         if set_mode:
-            if not all(job.expert.startswith("Market\\") for job in jobs):
+            if any(not job.manual_default and not market_expert_name(job.expert) for job in jobs):
                 errors.extend(_validate_profile_ubs(profile, dry_run))
             if not dry_run:
                 for job in jobs:
