@@ -114,6 +114,7 @@ class BacktestJob:
     index: int
     expert: str
     set_file: Path | None
+    manual_default: bool = False
 
 
 @dataclass(frozen=True)
