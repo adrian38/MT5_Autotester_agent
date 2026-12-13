@@ -29,6 +29,7 @@ from typing import Any, Iterable
 
 from portfolio_manager.ubs_portfolio import PortfolioResult, StrategyAllocation
 from backtest.experts import safe_name
+from backtest.portfolio_experts import MarketSet, market_set, market_set_from_text, without_marker
 from backtest.symbols import infer_tester_fields_from_set, load_set_params
 from ubs.db import connect_memory
 from ubs.set_rules import normalize_generated_set_text
@@ -148,6 +149,8 @@ def discard_manual_portfolio_folders(folders: Iterable[Path]) -> list[str]:
 def normalize_manual_set(path: Path) -> None:
     """Aplica al set manual las mismas invariantes que al incorporarlo al agente."""
     text, encoding = read_set_with_encoding(path)
+    if market_set_from_text(text):
+        return
     normalized, _found, _missing = normalize_generated_set_text(text)
     normalized = set_use_every_tick_text(normalized, False)
     if normalized != text:
@@ -199,6 +202,9 @@ def pool_report_names(conn: sqlite3.Connection) -> set[str]:
 
 
 def _member(path: Path, index: int) -> StrategyAllocation:
+    selected = market_set(path)
+    if selected:
+        return _manual_allocation(path, index, selected.symbol, selected.timeframe, selected.lot)
     values = load_set_params(path)
     fields = infer_tester_fields_from_set(path)
     symbol = str(fields.get("Symbol") or values.get("ForceSymbol") or values.get("Symbol") or "")
@@ -214,12 +220,33 @@ def _member(path: Path, index: int) -> StrategyAllocation:
         raise ValueError(f"{path.name}: StartLots no es numerico") from exc
     if lot <= 0:
         raise ValueError(f"{path.name}: StartLots debe ser mayor que cero")
+    return _manual_allocation(path, index, symbol, timeframe, lot)
+
+
+def _manual_allocation(
+    path: Path, index: int, symbol: str, timeframe: str, lot: float,
+) -> StrategyAllocation:
     return StrategyAllocation(
         set_id=path.name, candidate_id=f"manual:{index}", symbol=symbol,
         timeframe=timeframe, units=1, lot=lot, set_path=str(path),
         net_profit_contribution=0.0, standalone_valley_dd=0.0,
         standalone_point_dd=0.0, floating_dd_source="Pendiente de auditoria",
     )
+
+
+def _prepare_uploaded_set(path: Path, item: dict[str, Any]) -> None:
+    text, encoding = read_set_with_encoding(path)
+    clean = without_marker(text)
+    if item.get("expert"):
+        try:
+            selected = MarketSet.from_fields({**item, "filename": item["expert"]})
+        except ValueError as exc:
+            raise ValueError(f"{path.name}: {exc}") from exc
+        write_set_text(path, selected.annotate(clean), encoding)
+        return
+    if clean != text:
+        write_set_text(path, clean, encoding)
+    normalize_manual_set(path)
 
 
 def _write_uploaded_sets(
@@ -248,9 +275,9 @@ def _write_uploaded_sets(
             if total > 35_000_000:
                 raise ValueError("La carpeta de sets supera el limite de 35 MB")
             path = target / name
-            path.write_bytes(content)
-            normalize_manual_set(path)
             paths.append(path)
+            path.write_bytes(content)
+            _prepare_uploaded_set(path, item)
             names.add(name.casefold())
         if not paths:
             raise ValueError("La carpeta seleccionada no contiene ficheros .set")
@@ -338,6 +365,25 @@ def _refresh_manual_totals(conn: sqlite3.Connection, portfolio_id: int) -> int:
     return count
 
 
+def _expert_labels(paths: Iterable[Path]) -> dict[str, str]:
+    return {path.name: selected.filename for path in paths if (selected := market_set(path))}
+
+
+def _update_expert_labels(
+    conn: sqlite3.Connection, portfolio_id: int, additions: dict[str, str], removed: str = "",
+) -> None:
+    if not additions and not removed:
+        return
+    row = conn.execute("select metrics_json from portfolios where id=?", (portfolio_id,)).fetchone()
+    metrics = json.loads(row["metrics_json"])
+    labels = metrics["inputs"].setdefault("manual_experts", {})
+    labels.pop(removed, None)
+    labels.update(additions)
+    conn.execute(
+        "update portfolios set metrics_json=? where id=?", (json.dumps(metrics), portfolio_id),
+    )
+
+
 def _next_manual_index(rows: list[sqlite3.Row]) -> int:
     indices = []
     for row in rows:
@@ -360,6 +406,7 @@ def _add_manual_sets(
             helper._insert_portfolio_allocation(
                 conn, portfolio_id, _member(path, first + offset),
             )
+        _update_expert_labels(conn, portfolio_id, _expert_labels(paths))
         count = _refresh_manual_totals(conn, portfolio_id)
         conn.commit()
     except Exception:
@@ -392,6 +439,7 @@ def _remove_manual_set(
             "delete from portfolio_members where portfolio_id=? and set_path=?",
             (portfolio_id, str(selected["set_path"])),
         )
+        _update_expert_labels(conn, portfolio_id, {}, path.name)
         count = _refresh_manual_totals(conn, portfolio_id)
         conn.commit()
     except Exception:
@@ -441,6 +489,7 @@ def create_manual_portfolio(
     folder, paths = _write_sets(runtime_dir, payload.get("files"))
     try:
         result = _result(paths)
+        labels = _expert_labels(paths)
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -448,7 +497,7 @@ def create_manual_portfolio(
         "portfolio_type": mode, "optimization_profile": mode,
         "optimization_profile_label": MODE_LABELS[mode], "portfolio_scope": "full_history",
         "capital": 0.0, "valley_dd_pct": 0.0, "point_dd_pct": 0.0,
-        "manual_portfolio": True, "portfolio_alias": name,
+        "manual_portfolio": True, "portfolio_alias": name, "manual_experts": labels,
     }
     helper = _PortfolioPersistence()
     conn: sqlite3.Connection | None = None

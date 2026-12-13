@@ -17,7 +17,7 @@ from .manual_portfolio import (
     manual_portfolio_folders_only_for,
     update_manual_portfolio,
 )
-from .manual_portfolio_history import history_defaults
+from .manual_portfolio_history import history_defaults, market_experts, validate_market_uploads
 from .portfolio_save import (
     exclude_portfolio_members_payload,
     normalize_portfolio_alias,
@@ -203,6 +203,7 @@ class JobApiMixin:
     def create_manual_portfolio(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Store uploaded sets beside this node and register their composition."""
         _cfg, db_path = self._settings_and_memory()
+        validate_market_uploads(self.config, payload)
         result = create_manual_portfolio(db_path, self.runtime_dir, payload)
         self._send_telegram(
             f"manual-portfolio:{result['portfolio_id']}",
@@ -232,6 +233,7 @@ class JobApiMixin:
                     "El nodo esta auditando o sondeando cuentas reales; espera a "
                     "que termine para cambiar los sets del portafolio."
                 )
+            validate_market_uploads(self.config, payload)
             result = update_manual_portfolio(db_path, self.runtime_dir, payload)
         self._persist()
         return result
@@ -341,4 +343,4 @@ class JobApiMixin:
 
     def manual_portfolio_defaults(self) -> dict[str, Any]:
         cfg, _db_path = self._settings_and_memory()
-        return history_defaults(self.config, cfg)
+        return {**history_defaults(self.config, cfg), "market_experts": market_experts(self.config)}
