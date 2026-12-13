@@ -13,7 +13,7 @@ audit runtime resolves the same files without searching the UBS candidate pool.
 Basenames must be unique across uploaded subfolders because audit artifacts and
 manual report replacement identify a strategy by its set filename.
 
-The persisted copy fixes `Risk=0`, `StartLots=0.01`, disables variable lot and
+For the configured bot, the persisted copy fixes `Risk=0`, `StartLots=0.01`, disables variable lot and
 sets `UseEveryTick=false` for its OHLC baseline. It also applies every immutable
 rule from `ubs/set_rules.py`, including the strategy-dependent NFP rule. The
 saved row contains one allocation per set, one unit, and 0.01 lot. It
@@ -22,6 +22,15 @@ pending-history warning; those figures cannot be inferred from set parameters.
 The portfolio's history is created later through the existing live-audit flow.
 Starting that history repairs portfolios created by older runtimes: their stored
 sets and SQLite lot allocations are normalized before `run_tests.py` is queued.
+
+Market sets carry a comment with the selected .ex5, tester symbol, timeframe,
+and the fixed lot declared by the user. Both backtest paths use
+`--portfolio-experts` for batches containing those sets. The advisor
+parameters stay intact, and the tester model remains OHLC for history and
+real ticks for audits. The pool uses terminals that have all selected Market
+advisors installed. `manual-defaults` lists the installed Market .ex5 names.
+Market history uses a distinct report prefix containing a digest of the advisor
+name, which keeps it separate from historical reports for other advisors.
 
 The history request carries `use_multiterminal`. True uses the configured
 `[Multiterminal].workers`; false keeps the same broker-aware runner but forces

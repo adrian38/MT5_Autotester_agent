@@ -69,6 +69,7 @@ def _add_input_arguments(parser: argparse.ArgumentParser) -> None:
         help="Con --infer-tester-from-set, prefiere el timeframe del path/nombre del .set sobre parametros internos.",
     )
     parser.add_argument("--delay", type=int, default=5, help="Pausa en segundos entre tests.")
+    parser.add_argument("--portfolio-experts", action="store_true", help="Usa el asesor de Market elegido por set.")
     parser.add_argument("--recursive", action="store_true", help="Procesar todos los .ex5 de la carpeta indicada.")
     parser.add_argument(
         "--skip-running-check",

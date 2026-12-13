@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import configparser
 import contextlib
+from hashlib import sha256
 import json
 import re
 import shutil
@@ -26,6 +27,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from backtest.portfolio_experts import market_set
+from backtest.terminals import load_terminal_profiles
 
 from .manual_portfolio import normalize_manual_set, pool_report_names, report_stem
 from .node_commands import _add_symbol_options, _add_symbol_universe_option
@@ -57,6 +61,34 @@ def history_defaults(config: dict[str, Any], cfg: configparser.ConfigParser) -> 
     }
 
 
+def _settings_path(config: dict[str, Any]) -> Path:
+    project = Path(str(config["project_dir"])).expanduser().resolve()
+    return project / str(config.get("settings_file") or "ui_settings.ini")
+
+
+def market_experts(config: dict[str, Any]) -> list[str]:
+    path = _settings_path(config)
+    if not path.is_file():
+        return []
+    profiles = load_terminal_profiles(path, ignore_enabled=True)
+    return sorted({
+        advisor.name for profile in profiles
+        for advisor in (profile.experts_root / "Market").glob("*")
+        if advisor.suffix.lower() == ".ex5" and advisor.is_file()
+    }, key=str.casefold)
+
+
+def validate_market_uploads(config: dict[str, Any], payload: dict[str, Any]) -> None:
+    files = payload.get("files")
+    if not isinstance(files, list):
+        return
+    requested = [item["expert"] for item in files if isinstance(item, dict) and item.get("expert")]
+    if requested:
+        installed = market_experts(config)
+        if any(expert not in installed for expert in requested):
+            raise ValueError("El asesor seleccionado ya no aparece en la carpeta Market de las terminales del nodo")
+
+
 def _date(value: Any, label: str) -> str:
     text = str(value or "").strip()
     try:
@@ -86,7 +118,7 @@ def _manual_sets(memory_path: Path, portfolio_id: int) -> tuple[list[Path], set[
     return paths, protected
 
 
-def manual_report_stem(portfolio_id: int, set_name: str) -> str:
+def manual_report_stem(portfolio_id: int, set_name: str, market_expert: str = "") -> str:
     """El nombre del informe del histórico de un portafolio manual.
 
     Misma forma que `check_<n:03d>_` de la comprobación manual, con el número
@@ -94,6 +126,9 @@ def manual_report_stem(portfolio_id: int, set_name: str) -> str:
     históricos no tienen por qué coincidir, porque cada una elige sus fechas.
     """
     stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(set_name).stem)
+    if market_expert:
+        advisor = sha256(market_expert.casefold().encode()).hexdigest()[:10]
+        return f"manual_market_{int(portfolio_id):06d}_{advisor}_{stem}"
     return f"manual_{int(portfolio_id):06d}_{stem}"
 
 
@@ -109,7 +144,9 @@ def _history_sets(folder: Path, portfolio_id: int, paths: list[Path]) -> list[Pa
     folder.mkdir(parents=True, exist_ok=True)
     copies = []
     for path in paths:
-        target = folder / f"{manual_report_stem(portfolio_id, path.name)}.set"
+        selected = market_set(path)
+        name = manual_report_stem(portfolio_id, path.name, selected.filename if selected else "")
+        target = folder / f"{name}.set"
         shutil.copy2(path, target)
         copies.append(target)
     return copies
@@ -134,22 +171,32 @@ def _refuse_pool_report_overwrite(paths: list[Path], protected: set[str]) -> Non
 
 def _repair_manual_lots(memory_path: Path, portfolio_id: int, paths: list[Path]) -> None:
     """Normaliza sets heredados y sincroniza su asignacion fija en SQLite."""
-    for path in paths:
+    default_paths = [path for path in paths if not market_set(path)]
+    for path in default_paths:
         normalize_manual_set(path)
-    count = len(paths)
+    if not default_paths:
+        return
     with contextlib.closing(sqlite3.connect(memory_path, timeout=10)) as conn:
         conn.execute("begin immediate")
-        conn.execute(
+        rows = conn.execute(
+            "select set_path from portfolio_allocations where portfolio_id=?", (portfolio_id,),
+        )
+        defaults = set(default_paths)
+        keys = [(portfolio_id, raw) for (raw,) in rows if Path(raw).resolve() in defaults]
+        conn.executemany(
             "update portfolio_allocations set units=1,lot=0.01,lot_size_step=0.01 "
-            "where portfolio_id=?", (portfolio_id,),
+            "where portfolio_id=? and set_path=?", keys,
         )
-        conn.execute(
+        conn.executemany(
             "update portfolio_members set lot_multiplier=1,lot=0.01,lot_size_step=0.01 "
-            "where portfolio_id=?", (portfolio_id,),
+            "where portfolio_id=? and set_path=?", keys,
         )
+        total, units = conn.execute(
+            "select sum(lot),sum(units) from portfolio_allocations where portfolio_id=?", (portfolio_id,),
+        ).fetchone()
         conn.execute(
             "update portfolios set total_lot=?,total_units=? where id=?",
-            (round(count * 0.01, 8), count, portfolio_id),
+            (round(total, 8), units, portfolio_id),
         )
         conn.commit()
 
@@ -177,8 +224,7 @@ def build_history_command(
     if from_date > to_date:
         raise ValueError("La fecha inicial no puede ser posterior a la final")
     project = Path(str(config["project_dir"])).expanduser().resolve()
-    settings = Path(str(config.get("settings_file") or "ui_settings.ini"))
-    settings = settings if settings.is_absolute() else project / settings
+    settings = _settings_path(config)
     use_multiterminal, workers = _history_workers(cfg, payload)
     command = [
         str(config.get("python_executable") or sys.executable), "-u", str(project / "run_tests.py"),
@@ -191,6 +237,8 @@ def build_history_command(
     _add_symbol_options(command, cfg, broker)
     _add_symbol_universe_option(command, project, broker)
     paths, protected = _manual_sets(memory_path, portfolio_id)
+    if any(market_set(path) for path in paths):
+        command.append("--portfolio-experts")
     _repair_manual_lots(memory_path, portfolio_id, paths)
     # La copia se hace despues de normalizar: el backtest tiene que ver el
     # mismo contenido que queda guardado, no el que subio el usuario.

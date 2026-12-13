@@ -28,6 +28,7 @@ from backtest.symbols import (
     read_set_text,
     validate_set_symbol,
 )
+from backtest.portfolio_experts import market_set, market_set_from_text
 from backtest.reports import delete_test_artifacts
 from backtest.terminals import (
     profile_data_dir,
@@ -200,6 +201,8 @@ def mapped_set_text_for_tester(
     if not symbol_map and not any(value.strip() for value in (symbol_suffix, futures_suffix, shares_suffix)):
         return None, []
     text = read_set_text(set_file)
+    if market_set_from_text(text):
+        return None, []
     lines = text.splitlines()
     changes: list[str] = []
     for index, line in enumerate(lines):
@@ -329,8 +332,12 @@ def _prepare_tester_config(
     config.read_dict({section: dict(template[section]) for section in template.sections()})
     ensure_tester_defaults(config)
     config["Tester"]["Expert"] = normalize_expert_for_tester(expert_path)
-    inferred_fields = infer_tester_fields_from_set(set_file) if infer_tester_from_set else {}
-    if set_file and infer_tester_from_set and prefer_set_path_timeframe:
+    selected = market_set(set_file) if set_file and expert_path.startswith("Market\\") else None
+    inferred_fields = (
+        {"Symbol": selected.symbol, "Period": selected.timeframe}
+        if selected else infer_tester_fields_from_set(set_file) if infer_tester_from_set else {}
+    )
+    if not selected and set_file and infer_tester_from_set and prefer_set_path_timeframe:
         path_period = infer_period_from_path(set_file)
         if path_period:
             inferred_fields["Period"] = path_period
@@ -421,13 +428,8 @@ def validate_terminal_profiles(
         if not dry_run and (not profile.experts_root.exists() or not profile.experts_root.is_dir()):
             errors.append(f"{prefix}: carpeta Experts invalida: {profile.experts_root}")
         if set_mode:
-            if not profile.ubs_ex5_file:
-                errors.append(f"{prefix}: falta ubs_ex5_file para Tester/Agente UBS.")
-            else:
-                if not looks_like_ubs_expert_file(profile.ubs_ex5_file):
-                    errors.append(f"{prefix}: UBS .ex5 no parece Ultimate Breakout System: {profile.ubs_ex5_file}")
-                if not dry_run and not profile.ubs_ex5_file.exists():
-                    errors.append(f"{prefix}: no existe UBS .ex5: {profile.ubs_ex5_file}")
+            if not all(job.expert.startswith("Market\\") for job in jobs):
+                errors.extend(_validate_profile_ubs(profile, dry_run))
             if not dry_run:
                 for job in jobs:
                     effective_expert = profile_expert_for_job(profile, job, set_mode)
@@ -446,4 +448,17 @@ def validate_terminal_profiles(
             if not candidate.exists():
                 errors.append(f"{prefix}: falta EA {job.expert} en {profile.experts_root}")
                 break
+    return errors
+
+
+def _validate_profile_ubs(profile: TerminalProfile, dry_run: bool) -> list[str]:
+    prefix = profile.name
+    path = profile.ubs_ex5_file
+    if not path:
+        return [f"{prefix}: falta ubs_ex5_file para Tester/Agente UBS."]
+    errors = []
+    if not looks_like_ubs_expert_file(path):
+        errors.append(f"{prefix}: UBS .ex5 no parece Ultimate Breakout System: {path}")
+    if not dry_run and not path.exists():
+        errors.append(f"{prefix}: no existe UBS .ex5: {path}")
     return errors

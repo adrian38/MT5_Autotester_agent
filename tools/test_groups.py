@@ -125,6 +125,7 @@ TEST_GROUPS: dict[str, tuple[str, ...]] = {
         "manager_node.test_live_audit_wrapper",
         "manager_node.test_manual_check",
         "manager_node.test_manual_portfolio",
+        "manager_node.test_manual_portfolio_market",
         "manager_node.test_manual_portfolio_universe",
         "manager_node.test_notifications",
         "manager_node.test_pause_resume",
