@@ -25,10 +25,15 @@ sets and SQLite lot allocations are normalized before `run_tests.py` is queued.
 
 Market sets carry a comment with the selected .ex5, tester symbol, timeframe,
 and the fixed lot declared by the user. Both backtest paths use
-`--portfolio-experts` for batches containing those sets. The advisor
+`--portfolio-experts` for manual portfolios. Sets without a Market choice
+resolve to `Ultimate_Breakout_EA_WSC_V6.0.ex5`, including existing sets.
+The advisor
 parameters stay intact, and the tester model remains OHLC for history and
-real ticks for audits. The pool uses terminals that have all selected Market
-advisors installed. `manual-defaults` lists the installed Market .ex5 names.
+real ticks for audits. A batch that contains a Market set uses the agent's
+first enabled terminal, including when multiterminal was requested.
+`manual-defaults` lists only Market .ex5 files on that terminal, and the
+runner reports any missing advisor there without trying another terminal.
+Direct backtests selecting an advisor from `Market` use the same terminal.
 Market history uses a distinct report prefix containing a digest of the advisor
 name, which keeps it separate from historical reports for other advisors.
 

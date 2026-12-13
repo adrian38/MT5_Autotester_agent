@@ -5,12 +5,27 @@ import json
 import math
 import re
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
+from backtest.base import TerminalProfile
 from backtest.symbols import KNOWN_TIMEFRAMES, read_set_text
+from backtest.terminals import load_terminal_profiles
 
 
 MARKER = "; MT5 Manager Market: "
+MANUAL_DEFAULT_EXPERT = "Ultimate_Breakout_EA_WSC_V6.0.ex5"
+
+
+def manual_default_expert(profile: TerminalProfile) -> Path:
+    configured = profile.ubs_ex5_file
+    if configured and configured.name.casefold() == MANUAL_DEFAULT_EXPERT.casefold():
+        return configured
+    return profile.experts_root / MANUAL_DEFAULT_EXPERT
+
+
+def market_expert_name(expert: str) -> str:
+    path = PureWindowsPath(expert)
+    return path.name if path.parts and path.parts[0].casefold() == "market" else ""
 
 
 def market_filename(value: object) -> str:
@@ -71,5 +86,17 @@ def required_market_experts(paths: list[Path]) -> set[str]:
     return {selected.filename for path in paths if (selected := market_set(path))}
 
 
-def has_market_experts(experts_root: Path, filenames: set[str]) -> bool:
-    return all((experts_root / "Market" / name).is_file() for name in filenames)
+def principal_market_terminal(config_path: Path) -> TerminalProfile | None:
+    profiles = load_terminal_profiles(config_path)
+    return profiles[0] if profiles and profiles[0].mt5_path.is_file() else None
+
+
+def require_principal_market_terminal(config_path: Path, filenames: set[str]) -> TerminalProfile:
+    principal = principal_market_terminal(config_path)
+    if principal is None:
+        raise ValueError("La terminal principal del nodo no está disponible para los asesores de Market")
+    market = principal.experts_root / "Market"
+    missing = sorted(name for name in filenames if not (market / name).is_file())
+    if missing:
+        raise ValueError(f"Faltan asesores de Market en la terminal principal: {', '.join(missing)}")
+    return principal

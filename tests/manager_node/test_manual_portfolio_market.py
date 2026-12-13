@@ -6,17 +6,20 @@ import configparser
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from backtest.experts import create_ini, load_set_files
-from backtest.main import _market_terminal_pool, build_jobs
+from backtest.experts import create_ini, load_set_files, profile_expert_for_job
+from backtest.main import build_jobs, pin_direct_market_test, terminal_profiles_for_run
 from backtest.portfolio_experts import market_set, without_marker
 from backtest.symbols import read_set_text
+from backtest.terminals import load_terminal_profiles
 from manager_node_runtime.live_audit_tester import LiveAuditTesterMixin
 from manager_node_runtime.manual_portfolio import create_manual_portfolio
-from manager_node_runtime.manual_portfolio_history import build_history_command
+from manager_node_runtime.manual_portfolio_history import build_history_command, market_experts
 
 
 class ManualPortfolioMarketTests(unittest.TestCase):
@@ -44,12 +47,41 @@ class ManualPortfolioMarketTests(unittest.TestCase):
             ],
         })
 
+    def _terminal_settings(self) -> Path:
+        settings = configparser.ConfigParser()
+        settings["Multiterminal"] = {"workers": "3", "broker": "ROBOFOREX"}
+        for index, name in enumerate(("disabled", "principal", "secondary"), start=1):
+            root = self.root / name
+            market = root / "MQL5" / "Experts" / "Market"
+            market.mkdir(parents=True)
+            terminal = root / "terminal64.exe"
+            terminal.touch()
+            settings[f"Terminal.{index}"] = {
+                "name": name, "enabled": str(name != "disabled"), "mt5_path": str(terminal),
+                "experts_root": str(market.parent),
+            }
+        path = self.root / "ui_settings.ini"
+        with path.open("w", encoding="utf-8") as handle:
+            settings.write(handle)
+        return path
+
+    def _install(self, filename: str, terminal: str = "principal") -> Path:
+        path = self.root / terminal / "MQL5" / "Experts" / "Market" / filename
+        path.touch()
+        return path
+
     def test_mixed_history_uses_each_expert_and_preserves_market_inputs(self) -> None:
         portfolio = self._create_mixed()
-        _, command, _ = build_history_command(
-            {"project_dir": str(self.root)}, configparser.ConfigParser(), self.memory,
-            {"portfolio_id": portfolio["portfolio_id"]},
+        settings = configparser.ConfigParser()
+        settings.read(self._terminal_settings())
+        self._install("The Gold Reaper MT5.ex5")
+        self._install("The Range Reaper.ex5")
+        normalized, command, _ = build_history_command(
+            {"project_dir": str(self.root)}, settings, self.memory,
+            {"portfolio_id": portfolio["portfolio_id"], "use_multiterminal": True},
         )
+        self.assertFalse(normalized["use_multiterminal"])
+        self.assertEqual(command[command.index("--max-workers") + 1], "1")
         self.assertIn("--portfolio-experts", command)
         sets = load_set_files(None, [command[index + 1] for index, value in enumerate(command) if value == "--set-file"])
         jobs = build_jobs(argparse.Namespace(portfolio_experts=True, multi_terminal=True), [""], sets, Mock())
@@ -74,18 +106,90 @@ class ManualPortfolioMarketTests(unittest.TestCase):
         self.assertEqual(ini["Tester"]["Symbol"], "XAUUSD+")
         self.assertEqual(ini["Tester"]["Period"], "M15")
 
-    def test_market_pool_only_uses_terminals_with_the_required_advisors(self) -> None:
+    def test_catalog_and_runner_only_use_the_first_enabled_terminal(self) -> None:
         source = Path(self._create_mixed()["sets_folder"]) / "gold_H1.set"
-        unavailable = Mock(experts_root=self.root / "empty")
-        eligible = Mock(experts_root=self.root / "installed")
-        market = eligible.experts_root / "Market"
-        market.mkdir(parents=True)
-        (market / "The Gold Reaper MT5.ex5").touch()
-        args = argparse.Namespace(set_file=[str(source)], set_dir=None, recursive=False, max_workers=2)
-        self.assertEqual(_market_terminal_pool(args, [unavailable, eligible]), [eligible])
-        args.max_workers = 1
-        with self.assertRaisesRegex(ValueError, "The Gold Reaper"):
-            _market_terminal_pool(args, [unavailable, eligible])
+        config_path = self._terminal_settings()
+        self._install("The Range Reaper.ex5", "disabled")
+        self._install("The Gold Reaper MT5.ex5", "secondary")
+        args = argparse.Namespace(
+            set_file=[str(source)], set_dir=None, recursive=False, max_workers=3,
+            terminals_config=str(config_path), portfolio_experts=True, multi_terminal=True,
+        )
+        logger = Mock()
+        self.assertEqual(market_experts({"project_dir": str(self.root)}), [])
+        self.assertEqual(terminal_profiles_for_run(args, logger), 1)
+        self.assertIn("terminal principal", logger.write.call_args.args[0])
+        self._install("The Gold Reaper MT5.ex5")
+        self.assertEqual(market_experts({"project_dir": str(self.root)}), ["The Gold Reaper MT5.ex5"])
+        with (
+            patch("backtest.main._profiles_on_expected_server", side_effect=lambda _, profiles, __: profiles),
+            patch("backtest.main.log_runner_diagnostics"),
+        ):
+            self.assertEqual([profile.name for profile in terminal_profiles_for_run(args, logger)], ["principal"])
+
+    def test_direct_market_backtest_uses_the_same_principal(self) -> None:
+        path = self._terminal_settings()
+        args = argparse.Namespace(terminals_config=str(path), multi_terminal=False)
+        logger = Mock()
+        market = ["Market\\The Range Reaper.ex5"]
+        self._install("The Range Reaper.ex5", "secondary")
+        self.assertEqual(pin_direct_market_test(args, [], market, logger), 1)
+        self._install("The Range Reaper.ex5")
+        with patch("backtest.main._profiles_on_expected_server", side_effect=lambda _, profiles, __: profiles):
+            profiles = pin_direct_market_test(args, [], market, logger)
+        self.assertTrue(args.multi_terminal)
+        self.assertEqual([profile.name for profile in profiles], ["principal"])
+
+    def test_existing_unassigned_set_uses_the_fixed_ultimate_in_history_and_audit(self) -> None:
+        settings_path = self._terminal_settings()
+        settings = configparser.ConfigParser()
+        settings.read(settings_path)
+        default = self._file("old.set", "ForceSymbol=EURUSD\nTimeFrame=60\nStartLots=0.01\n")
+        portfolio = create_manual_portfolio(self.memory, self.root / "runtime", {"name": "Legacy", "files": [default]})
+        source = Path(portfolio["sets_folder"]) / "old.set"
+        request = {"portfolio_id": portfolio["portfolio_id"], "use_multiterminal": True}
+        normalized, history_command, _ = build_history_command(
+            {"project_dir": str(self.root)}, settings, self.memory, request,
+        )
+        self.assertTrue(normalized["use_multiterminal"])
+        self.assertEqual(history_command[history_command.index("--max-workers") + 1], "3")
+        audit_command = LiveAuditTesterMixin._tester_command(
+            "", self.template, settings_path, 3, [source], datetime(2025, 1, 1), datetime(2025, 12, 31),
+            manual_portfolio=True,
+        )
+        self.assertIn("--portfolio-experts", history_command)
+        self.assertIn("--portfolio-experts", audit_command)
+        args = argparse.Namespace(portfolio_experts=True, multi_terminal=True)
+        job = build_jobs(args, [""], [source], Mock())[0]
+        profile = replace(load_terminal_profiles(settings_path)[0], ubs_ex5_file=self.root / "Different_UBS.ex5")
+        self.assertIsNone(market_set(source))
+        self.assertEqual(Path(profile_expert_for_job(profile, job, True)).name, "Ultimate_Breakout_EA_WSC_V6.0.ex5")
+
+    def test_audit_pins_the_tester_login_to_the_principal_even_in_multiterminal_mode(self) -> None:
+        portfolio = self._create_mixed()
+        source = Path(portfolio["sets_folder"]) / "gold_H1.set"
+        config_path = self._terminal_settings()
+        self._install("The Gold Reaper MT5.ex5")
+        principal = self.root / "principal" / "terminal64.exe"
+        profile = {"mt5_path": str(principal)}
+        audit = LiveAuditTesterMixin()
+        audit._settings_path = Mock(return_value=config_path)
+        audit._login_terminal = Mock(return_value=(Mock(), "Terminal.2", profile, set()))
+        audit._close_terminal_pids_gracefully = Mock()
+        audit._main_journal_snapshot = Mock()
+        validation = {"terminal": "principal", "login": "123", "server": "RoboForex-ECN"}
+        audit._verify_tester_terminals = Mock(return_value=[validation])
+        audit._validate_open_tester_terminal = Mock(return_value=validation)
+        audit._tester_terminal_pool = Mock(side_effect=AssertionError("Market used the terminal pool"))
+        audit._update = Mock()
+        audit.lock = nullcontext()
+        actual = audit._prepare_tester_terminals({
+            "tester_login": "123", "tester_password": "secret", "tester_server": "RoboForex-ECN",
+            "audit_key": "test", "use_multiterminal": True,
+        }, [source])
+        audit._login_terminal.assert_called_once_with("123", "secret", "RoboForex-ECN", terminal_path=principal)
+        self.assertEqual(actual.profiles, [("Terminal.2", profile)])
+        self.assertTrue(actual.market_on_principal)
 
     def test_audit_copies_the_market_set_with_its_expert_and_declared_lot(self) -> None:
         source = Path(self._create_mixed()["sets_folder"]) / "gold_H1.set"

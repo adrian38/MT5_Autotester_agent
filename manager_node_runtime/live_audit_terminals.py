@@ -8,8 +8,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-from backtest.portfolio_experts import has_market_experts
-
 from .live_audit_helpers import _redact_runner_output
 from .live_audit_login_retry import _LoginRetryMixin
 
@@ -120,7 +118,6 @@ class LiveAuditTerminalsMixin(_LoginRetryMixin):
 
     def _tester_terminal_pool(
         self, preferred_section: str, preferred_profile: dict[str, str], set_count: int,
-        *, market_experts: set[str] | None = None,
     ) -> list[tuple[str, dict[str, str]]]:
         """Selecciona hasta un terminal habilitado por set, priorizando el ya validado."""
         # Es la misma semántica que la UI/run_tests: con más de un worker las
@@ -134,12 +131,6 @@ class LiveAuditTerminalsMixin(_LoginRetryMixin):
             ) else 1
         )
         unique = self._unique_terminal_paths(profiles)
-        if market_experts:
-            unique = [
-                (section, profile) for section, profile in unique
-                if profile.get("experts_root")
-                and has_market_experts(Path(profile["experts_root"]).expanduser(), market_experts)
-            ]
         limit = max(0, set_count)
         worker_limit = self._multiterminal_worker_limit()
         if worker_limit:
@@ -340,7 +331,8 @@ class LiveAuditTerminalsMixin(_LoginRetryMixin):
         return rows
 
     def _login_terminal(
-        self, login: str, password: str, server: str, *, remember_for: str | None = None
+        self, login: str, password: str, server: str, *, remember_for: str | None = None,
+        terminal_path: Path | None = None,
     ) -> tuple[Any, str, dict[str, str], set[int]]:
         """Activa una cuenta en la primera terminal que la confirme.
 
@@ -361,6 +353,11 @@ class LiveAuditTerminalsMixin(_LoginRetryMixin):
         errors: list[str] = []
         server_key = re.sub(r"[^a-z0-9]+", "", server.casefold().split("-", 1)[0])
         profiles = self._terminal_profiles()
+        if terminal_path is not None:
+            target = terminal_path.resolve()
+            profiles = [(section, profile) for section, profile in profiles if Path(profile["mt5_path"]).resolve() == target]
+            if not profiles:
+                raise ValueError("La terminal principal del nodo no está disponible para la auditoría")
         profiles.sort(
             key=lambda item: 0 if server_key and server_key in re.sub(
                 r"[^a-z0-9]+", "", " ".join(str(value) for value in item[1].values()).casefold()
