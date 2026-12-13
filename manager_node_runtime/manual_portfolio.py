@@ -518,4 +518,5 @@ def create_manual_portfolio(
     return {
         "portfolio_id": portfolio_id, "name": name, "portfolio_type": mode,
         "strategies": len(paths), "sets_folder": str(folder / "sets"),
+        "uses_market_experts": bool(labels),
     }

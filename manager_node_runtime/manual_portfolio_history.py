@@ -28,8 +28,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from backtest.portfolio_experts import market_set
-from backtest.terminals import load_terminal_profiles
+from backtest.portfolio_experts import (
+    market_set, principal_market_terminal, required_market_experts, require_principal_market_terminal,
+)
 
 from .manual_portfolio import normalize_manual_set, pool_report_names, report_stem
 from .node_commands import _add_symbol_options, _add_symbol_universe_option
@@ -70,10 +71,11 @@ def market_experts(config: dict[str, Any]) -> list[str]:
     path = _settings_path(config)
     if not path.is_file():
         return []
-    profiles = load_terminal_profiles(path, ignore_enabled=True)
+    principal = principal_market_terminal(path)
+    if principal is None:
+        return []
     return sorted({
-        advisor.name for profile in profiles
-        for advisor in (profile.experts_root / "Market").glob("*")
+        advisor.name for advisor in (principal.experts_root / "Market").glob("*")
         if advisor.suffix.lower() == ".ex5" and advisor.is_file()
     }, key=str.casefold)
 
@@ -86,7 +88,7 @@ def validate_market_uploads(config: dict[str, Any], payload: dict[str, Any]) -> 
     if requested:
         installed = market_experts(config)
         if any(expert not in installed for expert in requested):
-            raise ValueError("El asesor seleccionado ya no aparece en la carpeta Market de las terminales del nodo")
+            raise ValueError("El asesor seleccionado no está instalado en Market de la terminal principal del nodo")
 
 
 def _date(value: Any, label: str) -> str:
@@ -226,19 +228,21 @@ def build_history_command(
     project = Path(str(config["project_dir"])).expanduser().resolve()
     settings = _settings_path(config)
     use_multiterminal, workers = _history_workers(cfg, payload)
+    paths, protected = _manual_sets(memory_path, portfolio_id)
+    required = required_market_experts(paths)
+    if required:
+        require_principal_market_terminal(settings, required)
+        use_multiterminal, workers = False, 1
     command = [
         str(config.get("python_executable") or sys.executable), "-u", str(project / "run_tests.py"),
         "--template", str(_template_path(config, cfg)), "--multi-terminal",
         "--terminals-config", str(settings), "--max-workers", str(workers),
-        "--infer-tester-from-set", "--prefer-set-path-timeframe", "--model", "1",
+        "--infer-tester-from-set", "--prefer-set-path-timeframe", "--portfolio-experts", "--model", "1",
         "--from-date", from_date, "--to-date", to_date,
     ]
     broker = str(config.get("broker") or cfg.get("General", "ubs_broker", fallback="ROBOFOREX")).upper()
     _add_symbol_options(command, cfg, broker)
     _add_symbol_universe_option(command, project, broker)
-    paths, protected = _manual_sets(memory_path, portfolio_id)
-    if any(market_set(path) for path in paths):
-        command.append("--portfolio-experts")
     _repair_manual_lots(memory_path, portfolio_id, paths)
     # La copia se hace despues de normalizar: el backtest tiene que ver el
     # mismo contenido que queda guardado, no el que subio el usuario.

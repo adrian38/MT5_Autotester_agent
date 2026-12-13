@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from backtest.parallel import runner_failure_summary
-from backtest.portfolio_experts import has_market_experts, market_set_from_text, required_market_experts
+from backtest.portfolio_experts import market_set_from_text, required_market_experts, require_principal_market_terminal
 
 from .live_audit_helpers import audit_set_name, _member_strategy_id, _metric_number, _read_set_text, _redact_log_files, _redact_runner_output
 from .live_audit_symbols import normalize_live_audit_set_symbols
@@ -43,6 +43,7 @@ class _TesterTerminals:
     tester_profile: dict[str, Any]
     journal_snapshot: Any
     validations: list[dict[str, Any]]
+    market_on_principal: bool = False
 
     @property
     def workers(self) -> int:
@@ -185,10 +186,15 @@ class LiveAuditTesterMixin:
         self, request: dict[str, Any], set_files: list[Path]
     ) -> _TesterTerminals:
         """Reserva y verifica las terminales que ejecutaran el backtest."""
+        required = required_market_experts(set_files)
+        login_options = {}
+        if required:
+            principal = require_principal_market_terminal(self._settings_path(), required)
+            login_options["terminal_path"] = principal.mt5_path
         tester_mt5, tester_section, tester_profile, tester_pids = self._login_terminal(
-            request["tester_login"], request["tester_password"], request["tester_server"]
+            request["tester_login"], request["tester_password"], request["tester_server"], **login_options,
         )
-        single_terminal = not request.get("use_multiterminal")
+        single_terminal = bool(required) or not request.get("use_multiterminal")
         try:
             validations = [self._validate_open_tester_terminal(
                 tester_mt5, tester_section, tester_profile, request,
@@ -197,22 +203,10 @@ class LiveAuditTesterMixin:
             tester_mt5.shutdown()
             # Deja que MT5 guarde su configuración antes del arranque con el INI.
             self._close_terminal_pids_gracefully(tester_pids)
-        required = required_market_experts(set_files)
-        if single_terminal:
-            if required and (
-                not tester_profile.get("experts_root")
-                or not has_market_experts(Path(tester_profile["experts_root"]).expanduser(), required)
-            ):
-                raise ValueError(f"Faltan asesores de Market en la terminal principal: {', '.join(sorted(required))}")
-            selected_profiles = [(tester_section, tester_profile)]
-        else:
-            pool_options = {"market_experts": required} if required else {}
-            selected_profiles = self._tester_terminal_pool(
-                tester_section, tester_profile, len(set_files), **pool_options,
-            )
+        selected_profiles = [(tester_section, tester_profile)] if single_terminal else (
+            self._tester_terminal_pool(tester_section, tester_profile, len(set_files))
+        )
         if not selected_profiles:
-            if required:
-                raise ValueError(f"Faltan asesores de Market en el pool de auditoría: {', '.join(sorted(required))}")
             raise ValueError("No hay terminales habilitadas para ejecutar el Strategy Tester")
         journal_snapshot = self._main_journal_snapshot(selected_profiles)
         if not single_terminal:
@@ -231,7 +225,7 @@ class LiveAuditTesterMixin:
             self.tester_terminal_paths = [
                 str(profile.get("mt5_path") or "") for _section, profile in selected_profiles
             ]
-        return _TesterTerminals(selected_profiles, tester_profile, journal_snapshot, validations)
+        return _TesterTerminals(selected_profiles, tester_profile, journal_snapshot, validations, bool(required))
 
     def _validate_open_tester_terminal(
         self, mt5: Any, section: str, profile: dict[str, str], request: dict[str, Any],
@@ -276,6 +270,7 @@ class LiveAuditTesterMixin:
     def _tester_command(
         wrapper: str, template_path: Path, terminal_config_path: Path, workers: int,
         set_files: list[Path], period_start: datetime, period_end: datetime,
+        *, manual_portfolio: bool = False,
     ) -> list[str]:
         """Linea de comandos del lanzador de backtests para esta auditoria."""
         command = [
@@ -284,7 +279,7 @@ class LiveAuditTesterMixin:
             "--infer-tester-from-set", "--prefer-set-path-timeframe", "--model", "4",
             "--from-date", period_start.strftime("%Y.%m.%d"), "--to-date", period_end.strftime("%Y.%m.%d"),
         ]
-        if required_market_experts(set_files):
+        if manual_portfolio or required_market_experts(set_files):
             command.append("--portfolio-experts")
         for set_file in set_files:
             command.extend(["--set-file", str(set_file)])
@@ -482,7 +477,7 @@ class LiveAuditTesterMixin:
         wrapper = self._tester_wrapper(reports_dir, configs_dir, logs_dir)
         terminals = self._prepare_tester_terminals(request, set_files)
         terminal_config_path, terminal_names = self._write_terminal_config(request, work, terminals)
-        multiterminal = bool(request.get("use_multiterminal"))
+        multiterminal = bool(request.get("use_multiterminal")) and not terminals.market_on_principal
         tester_execution = {
             "portfolio_type": request["portfolio_type"],
             "set_count": len(set_files),
@@ -503,6 +498,7 @@ class LiveAuditTesterMixin:
         command = self._tester_command(
             wrapper, template_path, terminal_config_path, terminals.workers,
             set_files, period_start, period_end,
+            manual_portfolio=bool(((detail.get("metrics") or {}).get("inputs") or {}).get("manual_portfolio")),
         )
         completed = self._run_tester_command(
             request, command, terminals, (template_path, terminal_config_path), configs_dir, logs_dir

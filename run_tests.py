@@ -167,6 +167,7 @@ from backtest.main import (  # noqa: F401
     log_run_header,
     log_run_summary,
     log_terminal_pool,
+    pin_direct_market_test,
     prepare_settings,
     run_jobs,
     terminal_data_dirs_for_run,
@@ -203,6 +204,9 @@ def main() -> int:
     if isinstance(sources, int):
         return sources
     experts, experts_dir, set_dir, set_files = sources
+    terminal_profiles = pin_direct_market_test(args, terminal_profiles, experts, logger)
+    if isinstance(terminal_profiles, int):
+        return terminal_profiles
     blocked = terminal_guard(args, settings, logger)
     if blocked is not None:
         return blocked
