@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -59,6 +60,38 @@ class LiveAuditExclusionsTests(unittest.TestCase):
             update_manual_portfolio(memory, runtime, {**body, "operation": "add", "files": [sets[1]]})
             _, members = auditor._portfolio_members(portfolio_id, "balanced")
             self.assertTrue(all(not row.get("excluded_since") for row in members))
+
+    def test_manual_exclusion_remembers_the_portfolio_that_decided_it(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            memory, runtime = Path(directory) / "memory.sqlite", Path(directory) / "runtime"
+            content = base64.b64encode(b"ForceSymbol=EURUSD\nTimeFrame=H1\nStartLots=0.02\n").decode()
+            saved = create_manual_portfolio(memory, runtime, {
+                "name": "Manual", "files": [
+                    {"name": name, "content": content} for name in ("one.set", "two.set")
+                ],
+            })
+            folder, portfolio_id = Path(saved["sets_folder"]), saved["portfolio_id"]
+
+            def change(name: str, operation: str, **extra: int) -> dict:
+                return update_manual_portfolio(memory, runtime, {
+                    "portfolio_id": portfolio_id, "set_path": str(folder / name),
+                    "operation": operation, **extra,
+                })
+
+            # La misma estrategia se excluyo desde otra cartera y el manager la trae aqui.
+            self.assertEqual(
+                change("one.set", "exclude", source_portfolio_id=173)["source_portfolio_id"], 173,
+            )
+            # Repetirla desde esta no reescribe quien la decidio.
+            self.assertEqual(change("one.set", "exclude")["source_portfolio_id"], 173)
+            self.assertEqual(change("two.set", "exclude")["source_portfolio_id"], portfolio_id)
+
+            change("one.set", "reinstate")
+            change("two.set", "remove")
+            with closing(sqlite3.connect(memory)) as conn:
+                inputs = json.loads(conn.execute("select metrics_json from portfolios").fetchone()[0])["inputs"]
+            self.assertEqual(inputs["manual_audit_exclusions"], {})
+            self.assertEqual(inputs["manual_audit_exclusion_sources"], {})
 
     def test_member_in_a_second_portfolio_keeps_the_quarantine_date(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

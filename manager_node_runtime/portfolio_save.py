@@ -488,8 +488,11 @@ def exclude_portfolio_members_payload(
 
     quarantine_ids: list[int] = []
     verdict_applied = reason_code != MANUAL_REASON
+    # Un familiar o una copia no tienen por que pertenecer al portafolio pulsado,
+    # pero fue desde ahi desde donde se decidio: el manager lo manda aparte.
+    source_portfolio_id = request.portfolio_id or int(payload.get("source_portfolio_id") or 0)
     _quarantine_grouped_members(
-        grouped, request.portfolio_id, quarantine_ids, reason, reason_code,
+        grouped, source_portfolio_id, quarantine_ids, reason, reason_code,
     )
 
     # EL PORTAFOLIO GUARDADO NO SE TOCA. Antes se borraba entero (bundle A/M/C,
