@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 import math
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -331,7 +331,8 @@ class LiveAuditTesterMixin:
         runner_output = _redact_runner_output(
             completed.stdout or "", request.get("source_password", ""), request.get("tester_password", "")
         )
-        (work / "runner.log").write_text(runner_output, encoding="utf-8")
+        with (work / "runner.log").open("a", encoding="utf-8") as log:
+            log.write(runner_output + "\n")
         captured = [row["terminal"] for row in terminals.validations if row.get("journal_captured")]
         self._update(
             request["audit_key"], "testing", "Journals principales de MT5 capturados.",
@@ -438,17 +439,41 @@ class LiveAuditTesterMixin:
         self, request: dict[str, Any], audit_id: str, period_start: datetime, period_end: datetime
     ) -> tuple[list[dict[str, Any]], list[float], dict[str, int], list[dict[str, Any]], dict[str, Any]]:
         detail, members = self._portfolio_members(request["portfolio_id"], request["portfolio_type"])
-        if not members:
-            raise ValueError("El portafolio no contiene estrategias")
+        active = [
+            member for member in members
+            if not member.get("excluded_since") or period_start.date() < date.fromisoformat(member["excluded_since"])
+        ]
+        execution = {"portfolio_type": request["portfolio_type"], "set_count": len(active), "_selected_members": members}
+        if not active:
+            self._update(request["audit_key"], "testing", "Todas las estrategias están excluidas en este periodo.")
+            return [], [], {}, [], execution
         work, sets_dir, reports_dir, configs_dir, logs_dir = self._audit_work_dirs(request, audit_id)
-        set_files, member_by_stem = self._prepare_member_sets(request, members, sets_dir)
-        selected_summary = ", ".join(
-            f"{member.get('symbol') or '?'}:{_member_strategy_id(member)}"
-            for member in members
-        )
+        set_files, member_by_stem = self._prepare_member_sets(request, active, sets_dir)
+        batches: dict[datetime, list[Path]] = {}
+        for path, member in zip(set_files, active, strict=True):
+            stamp = member.get("excluded_since")
+            end = min(period_end, datetime.fromisoformat(stamp).replace(tzinfo=period_end.tzinfo)) if stamp else period_end
+            batches.setdefault(end, []).append(path)
+        batch_details = []
+        for end, files in sorted(batches.items(), reverse=True):
+            self._honour_stop_request()
+            batch_details.append(self._execute_tester_batch(
+                request, detail, (work, reports_dir, configs_dir, logs_dir), files, period_start, end,
+            ))
+        execution.update(batch_details[0], set_count=len(set_files))
+        if len(batch_details) > 1:
+            execution["batches"] = batch_details
+        trades, qualities, strategies, artifacts = self._collect_tester_reports(request, member_by_stem, reports_dir)
+        return trades, qualities, strategies, artifacts, execution
+
+    def _execute_tester_batch(
+        self, request: dict[str, Any], detail: dict[str, Any], dirs: tuple[Path, ...],
+        set_files: list[Path], period_start: datetime, period_end: datetime,
+    ) -> dict[str, Any]:
+        work, reports_dir, configs_dir, logs_dir = dirs
         self._update(
             request["audit_key"], "testing", "Preparando Strategy Tester.",
-            f"Variante {request['portfolio_type']} seleccionada con {len(members)} estrategias: {selected_summary}",
+            f"Variante {request['portfolio_type']}: {len(set_files)} estrategias hasta {period_end.date()}",
         )
         template_path = self._write_tester_template(request, detail, work, period_start, period_end)
         wrapper = self._tester_wrapper(reports_dir, configs_dir, logs_dir)
@@ -462,6 +487,7 @@ class LiveAuditTesterMixin:
             "terminal_profiles": terminal_names,
             "terminal_validations": terminals.validations,
             "use_multiterminal": multiterminal,
+            "tester_to_date": period_end.date().isoformat(),
         }
         self._update(
             request["audit_key"], "testing",
@@ -481,7 +507,4 @@ class LiveAuditTesterMixin:
             request, command, terminals, (template_path, terminal_config_path), configs_dir, logs_dir
         )
         self._store_runner_output(request, work, completed, terminals)
-        tester_trades, qualities, strategies, strategy_artifacts = self._collect_tester_reports(
-            request, member_by_stem, reports_dir
-        )
-        return tester_trades, qualities, strategies, strategy_artifacts, tester_execution
+        return tester_execution

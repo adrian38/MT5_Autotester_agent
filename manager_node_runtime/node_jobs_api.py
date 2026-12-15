@@ -21,6 +21,7 @@ from .manual_portfolio_history import history_defaults, market_experts, validate
 from .portfolio_save import (
     exclude_portfolio_members_payload,
     normalize_portfolio_alias,
+    mark_portfolio_member_exclusions,
     requalify_portfolio_member_payload,
     save_portfolio_payload,
     set_portfolio_alias_payload,
@@ -183,6 +184,9 @@ class JobApiMixin:
                     raw=dict(item); members.append({"variant_key":raw.get("variant_key") or "","variant_label":raw.get("variant_label") or "","set_id":raw.get("set_path") or "","candidate_id":raw.get("candidate_id") or "","symbol":raw.get("symbol") or "","timeframe":raw.get("period") or "","units":int(round(float(raw.get("lot") or 0)/.01)),"lot":float(raw.get("lot") or 0),"lot_size_step":float(raw.get("lot_size_step") or .01),"net_profit_contribution":float(raw.get("combined_net_profit") or 0),"standalone_valley_dd":float(raw.get("standalone_dd") or 0),"standalone_point_dd":0.0,"set_path":raw.get("set_path") or "","margin_required":0.0,"margin_pct":0.0})
         selected["metrics"]={"inputs":metrics.get("inputs") if isinstance(metrics.get("inputs"),dict) else {},"stress_bootstrap":metrics.get("stress_bootstrap") if isinstance(metrics.get("stress_bootstrap"),dict) else {},"common_set_ids":metrics.get("common_set_ids") if isinstance(metrics.get("common_set_ids"),list) else [],"variant_order":metrics.get("variant_order") if isinstance(metrics.get("variant_order"),list) else []}
         selected["members"]=[{"variant_key":str(raw.get("variant_key") or ""),"variant_label":str(raw.get("variant_label") or ""),"set_id":str(raw.get("set_id") or ""),"set_name":Path(str(raw.get("set_path") or raw.get("set_id") or "")).name,"set_path":str(raw.get("set_path") or raw.get("set_id") or ""),"candidate_id":str(raw.get("candidate_id") or ""),"symbol":str(raw.get("symbol") or ""),"timeframe":str(raw.get("timeframe") or ""),"units":int(raw.get("units") or 0),"lot":float(raw.get("lot") or 0),"lot_size_step":float(raw.get("lot_size_step") or 0),"net_profit_contribution":float(raw.get("net_profit_contribution") or 0),"standalone_valley_dd":float(raw.get("standalone_valley_dd") or 0),"standalone_point_dd":float(raw.get("standalone_point_dd") or 0),"margin_required":float(raw.get("margin_required") or 0),"margin_pct":float(raw.get("margin_pct") or 0)} for raw in members]
+        mark_portfolio_member_exclusions(
+            project, str(listing["node"]["broker"] or ""), db_path, selected["members"],
+        )
         return {"node":listing["node"],"scope":listing["scope"],"portfolio":selected,"observed_at":utc_now()}
 
     def save_portfolio(self, payload: dict[str, Any]) -> dict[str, Any]:
