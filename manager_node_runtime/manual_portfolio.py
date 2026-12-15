@@ -24,6 +24,7 @@ import json
 import shutil
 import sqlite3
 import uuid
+from datetime import date
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -321,9 +322,7 @@ def _portfolio_id(payload: dict[str, Any]) -> int:
     return portfolio_id
 
 
-def _manual_rows(
-    conn: sqlite3.Connection, runtime_dir: Path, portfolio_id: int,
-) -> tuple[list[sqlite3.Row], Path]:
+def _manual_metrics(conn: sqlite3.Connection, portfolio_id: int) -> dict[str, Any]:
     row = conn.execute(
         "select metrics_json from portfolios where id=? and "
         "coalesce(nullif(portfolio_scope,''),'full_history')='full_history'",
@@ -338,6 +337,13 @@ def _manual_rows(
     inputs = metrics.get("inputs") if isinstance(metrics, dict) else {}
     if not isinstance(inputs, dict) or not inputs.get("manual_portfolio"):
         raise ValueError("Solo se pueden editar los sets de un portafolio manual")
+    return metrics
+
+
+def _manual_rows(
+    conn: sqlite3.Connection, runtime_dir: Path, portfolio_id: int,
+) -> tuple[list[sqlite3.Row], Path]:
+    _manual_metrics(conn, portfolio_id)
     rows = conn.execute(
         "select id,set_path,candidate_id from portfolio_allocations "
         "where portfolio_id=? order by id", (portfolio_id,),
@@ -374,10 +380,11 @@ def _update_expert_labels(
 ) -> None:
     if not additions and not removed:
         return
-    row = conn.execute("select metrics_json from portfolios where id=?", (portfolio_id,)).fetchone()
-    metrics = json.loads(row["metrics_json"])
+    metrics = _manual_metrics(conn, portfolio_id)
     labels = metrics["inputs"].setdefault("manual_experts", {})
-    labels.pop(removed, None)
+    if removed:
+        labels.pop(Path(removed).name, None)
+        metrics["inputs"].get("manual_audit_exclusions", {}).pop(removed, None)
     labels.update(additions)
     conn.execute(
         "update portfolios set metrics_json=? where id=?", (json.dumps(metrics), portfolio_id),
@@ -439,7 +446,7 @@ def _remove_manual_set(
             "delete from portfolio_members where portfolio_id=? and set_path=?",
             (portfolio_id, str(selected["set_path"])),
         )
-        _update_expert_labels(conn, portfolio_id, {}, path.name)
+        _update_expert_labels(conn, portfolio_id, {}, str(selected["set_path"]))
         count = _refresh_manual_totals(conn, portfolio_id)
         conn.commit()
     except Exception:
@@ -459,10 +466,41 @@ def _remove_manual_set(
     }
 
 
+def mark_manual_audit_exclusions(members: list[dict[str, Any]], inputs: dict[str, Any]) -> None:
+    dates = inputs.get("manual_audit_exclusions")
+    if not inputs.get("manual_portfolio") or not isinstance(dates, dict):
+        return
+    for member in members:
+        if stamp := dates.get(member["set_path"]):
+            member["excluded_since"] = stamp
+
+
+def _change_manual_audit_exclusion(
+    conn: sqlite3.Connection, portfolio_id: int, set_path: object, *, exclude: bool,
+) -> dict[str, Any]:
+    metrics = _manual_metrics(conn, portfolio_id)
+    requested = str(set_path or "").strip()
+    if not conn.execute(
+        "select 1 from portfolio_allocations where portfolio_id=? and set_path=?",
+        (portfolio_id, requested),
+    ).fetchone():
+        raise ValueError("El set no pertenece a este portafolio manual")
+    dates = metrics["inputs"].setdefault("manual_audit_exclusions", {})
+    if exclude:
+        dates.setdefault(requested, date.today().isoformat())
+    else:
+        dates.pop(requested, None)
+    conn.execute(
+        "update portfolios set metrics_json=? where id=?", (json.dumps(metrics), portfolio_id),
+    )
+    conn.commit()
+    return {"portfolio_id": portfolio_id, "excluded_since": dates.get(requested, "")}
+
+
 def update_manual_portfolio(
     memory_path: str | Path, runtime_dir: Path, payload: dict[str, Any],
 ) -> dict[str, Any]:
-    """Anade o elimina sets de una composicion manual ya guardada."""
+    """Edita la composición manual o el estado de auditoría de uno de sus sets."""
     portfolio_id = _portfolio_id(payload)
     operation = str(payload.get("operation") or "").strip().lower()
     with contextlib.closing(connect_memory(memory_path, timeout=30.0)) as conn:
@@ -472,8 +510,12 @@ def update_manual_portfolio(
             return _add_manual_sets(conn, runtime_dir, portfolio_id, payload.get("files"))
         if operation == "remove":
             return _remove_manual_set(conn, runtime_dir, portfolio_id, payload.get("set_path"))
+        if operation in {"exclude", "reinstate"}:
+            return _change_manual_audit_exclusion(
+                conn, portfolio_id, payload.get("set_path"), exclude=operation == "exclude",
+            )
         conn.rollback()
-        raise ValueError("La operacion debe ser add o remove")
+        raise ValueError("La operacion debe ser add, remove, exclude o reinstate")
 
 
 def create_manual_portfolio(
