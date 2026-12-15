@@ -15,6 +15,7 @@ from .manual_portfolio import (
     create_manual_portfolio,
     discard_manual_portfolio_folders,
     manual_portfolio_folders_only_for,
+    mark_manual_audit_exclusions,
     update_manual_portfolio,
 )
 from .manual_portfolio_history import history_defaults, market_experts, validate_market_uploads
@@ -159,9 +160,11 @@ class JobApiMixin:
             for portfolio, row in zip(portfolios, rows):
                 try:
                     metrics = json.loads(value(row, "metrics_json", "{}") or "{}")
-                    inputs = metrics.get("inputs") if isinstance(metrics, dict) else {}
+                    inputs = metrics.get("inputs") if isinstance(metrics, dict) else None
+                    inputs = inputs if isinstance(inputs, dict) else {}
+                    portfolio["manual_portfolio"] = bool(inputs.get("manual_portfolio"))
                     portfolio["alias"] = normalize_portfolio_alias(
-                        inputs.get("portfolio_alias") if isinstance(inputs, dict) else ""
+                        inputs.get("portfolio_alias")
                     )
                 except (TypeError, ValueError, json.JSONDecodeError):
                     portfolio["alias"] = ""
@@ -187,6 +190,7 @@ class JobApiMixin:
         mark_portfolio_member_exclusions(
             project, str(listing["node"]["broker"] or ""), db_path, selected["members"],
         )
+        mark_manual_audit_exclusions(selected["members"], selected["metrics"]["inputs"])
         return {"node":listing["node"],"scope":listing["scope"],"portfolio":selected,"observed_at":utc_now()}
 
     def save_portfolio(self, payload: dict[str, Any]) -> dict[str, Any]:
