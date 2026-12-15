@@ -227,6 +227,20 @@ class ManagerNodePoolExclusionTests(unittest.TestCase):
             # El veredicto es lo que la saca del pool en la siguiente generacion.
             self.assertEqual(robustness, [("rejected",)])
 
+    def test_a_sibling_keeps_the_portfolio_from_which_it_was_excluded(self) -> None:
+        # El familiar no pertenece a ese portafolio: entra por el pool, pero el
+        # usuario lo marco desde alli y es lo que despues se le ensena.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = Path(temp_dir)
+            memory = self._memory(project)
+
+            result = self._exclude(project, memory, "manual", source_portfolio_id=105)
+
+            self.assertTrue(result["pool_exclusion"])
+            with contextlib.closing(sqlite3.connect(memory)) as conn:
+                origin = conn.execute("select source_portfolio_id from portfolio_quarantine").fetchone()
+            self.assertEqual(origin, (105,))
+
     def test_a_pool_exclusion_without_the_resolved_candidate_is_rejected(self) -> None:
         # El manager es quien sabe traducir la ruta; sin su resultado esto no
         # puede adivinar a que candidato pertenece el set.

@@ -385,6 +385,7 @@ def _update_expert_labels(
     if removed:
         labels.pop(Path(removed).name, None)
         metrics["inputs"].get("manual_audit_exclusions", {}).pop(removed, None)
+        metrics["inputs"].get("manual_audit_exclusion_sources", {}).pop(removed, None)
     labels.update(additions)
     conn.execute(
         "update portfolios set metrics_json=? where id=?", (json.dumps(metrics), portfolio_id),
@@ -476,8 +477,14 @@ def mark_manual_audit_exclusions(members: list[dict[str, Any]], inputs: dict[str
 
 
 def _change_manual_audit_exclusion(
-    conn: sqlite3.Connection, portfolio_id: int, set_path: object, *, exclude: bool,
+    conn: sqlite3.Connection, portfolio_id: int, set_path: object, *,
+    exclude: bool, source_portfolio_id: object = None,
 ) -> dict[str, Any]:
+    """Excluye o reintegra un set, y guarda desde qué portafolio se decidió.
+
+    La misma estrategia puede estar en varias carteras: el manager la excluye en
+    todas y manda en `source_portfolio_id` aquella desde la que se pulsó.
+    """
     metrics = _manual_metrics(conn, portfolio_id)
     requested = str(set_path or "").strip()
     if not conn.execute(
@@ -486,15 +493,21 @@ def _change_manual_audit_exclusion(
     ).fetchone():
         raise ValueError("El set no pertenece a este portafolio manual")
     dates = metrics["inputs"].setdefault("manual_audit_exclusions", {})
-    if exclude:
-        dates.setdefault(requested, date.today().isoformat())
-    else:
+    sources = metrics["inputs"].setdefault("manual_audit_exclusion_sources", {})
+    if not exclude:
         dates.pop(requested, None)
+        sources.pop(requested, None)
+    elif requested not in dates:
+        dates[requested] = date.today().isoformat()
+        sources[requested] = int(source_portfolio_id or portfolio_id)
     conn.execute(
         "update portfolios set metrics_json=? where id=?", (json.dumps(metrics), portfolio_id),
     )
     conn.commit()
-    return {"portfolio_id": portfolio_id, "excluded_since": dates.get(requested, "")}
+    return {
+        "portfolio_id": portfolio_id, "excluded_since": dates.get(requested, ""),
+        "source_portfolio_id": sources.get(requested, 0),
+    }
 
 
 def update_manual_portfolio(
@@ -513,6 +526,7 @@ def update_manual_portfolio(
         if operation in {"exclude", "reinstate"}:
             return _change_manual_audit_exclusion(
                 conn, portfolio_id, payload.get("set_path"), exclude=operation == "exclude",
+                source_portfolio_id=payload.get("source_portfolio_id"),
             )
         conn.rollback()
         raise ValueError("La operacion debe ser add, remove, exclude o reinstate")
