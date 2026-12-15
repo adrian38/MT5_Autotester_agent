@@ -375,9 +375,9 @@ class LiveAuditController(
             request, audit_id, period_start, period_end
         )
         self._honour_stop_request()
-        _detail, selected_members = self._portfolio_members(
-            request["portfolio_id"], request["portfolio_type"]
-        )
+        selected_members = tester_execution.pop("_selected_members", None)
+        if selected_members is None:
+            _detail, selected_members = self._portfolio_members(request["portfolio_id"], request["portfolio_type"])
         volume_rules = {
             symbol: {"volume_min": minimum, "volume_step": step}
             for symbol, (minimum, step) in self._broker_volume_rules().items()

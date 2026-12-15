@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 from pathlib import Path
@@ -434,6 +435,24 @@ def _parse_exclusion_request(payload: dict[str, Any]) -> _ExclusionRequest:
 
 def _exclusion_path_key(value: object) -> str:
     return str(Path(str(value or "")).expanduser()).replace("/", "\\").casefold()
+
+
+def mark_portfolio_member_exclusions(
+    project: Path, broker: str, memory: Path, members: list[dict[str, Any]],
+) -> None:
+    """Lee la cuarentena de la misma memoria donde se excluye cada miembro."""
+    for source, grouped in _group_members_by_memory(broker, memory, project, members).items():
+        with closing(sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)) as conn:
+            if not conn.execute("select 1 from sqlite_master where name='portfolio_quarantine'").fetchone():
+                continue
+            dates = {
+                _exclusion_path_key(path): str(stamp)[:10]
+                for path, stamp in conn.execute("select set_path,quarantined_at from portfolio_quarantine")
+            }
+        for _, _, member in grouped:
+            key = _exclusion_path_key(member.get("set_path") or member.get("set_id"))
+            if key in dates:
+                member["excluded_since"] = dates[key]
 
 
 def exclude_portfolio_members_payload(
