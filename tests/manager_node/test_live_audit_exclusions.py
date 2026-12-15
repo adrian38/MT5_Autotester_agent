@@ -1,19 +1,65 @@
 from __future__ import annotations
 
+import base64
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from manager_node_runtime.live_audit import LiveAuditController
+from manager_node_runtime.manual_portfolio import create_manual_portfolio, update_manual_portfolio
+from manager_node_runtime.node_jobs_api import JobApiMixin
 from manager_node_runtime.portfolio_save import mark_portfolio_member_exclusions
 from tests.manager_node.live_audit_fixtures import FakeOwner, request
 
 
+class _ManualPortfolioOwner(JobApiMixin, FakeOwner):
+    pass
+
+
 class LiveAuditExclusionsTests(unittest.TestCase):
+    def test_manual_exclusion_survives_retries_and_reaches_the_auditor(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            memory, runtime = project / "memory.sqlite", project / "runtime"
+            content = base64.b64encode(b"ForceSymbol=EURUSD\nTimeFrame=H1\nStartLots=0.02\n").decode()
+            sets = [{"name": filename, "content": content} for filename in ("one.set", "two.set")]
+            saved = create_manual_portfolio(memory, runtime, {"name": "Manual", "files": sets})
+            portfolio_id = saved["portfolio_id"]
+            path = Path(saved["sets_folder"]) / "two.set"
+            original = path.read_bytes()
+            owner = _ManualPortfolioOwner("idle")
+            owner.config.update(project_dir=str(project), memory_path=str(memory))
+            self.assertTrue(owner.portfolios()["portfolios"][0]["manual_portfolio"])
+            auditor = LiveAuditController(owner, runtime)
+            body = {"portfolio_id": portfolio_id, "set_path": str(path)}
+
+            with patch("manager_node_runtime.manual_portfolio.date") as clock:
+                clock.today.side_effect = [date(2026, 12, 15), date(2026, 12, 16)]
+                for _ in range(2):
+                    result = update_manual_portfolio(memory, runtime, {**body, "operation": "exclude"})
+                    self.assertEqual(result["excluded_since"], "2026-12-15")
+            _, members = auditor._portfolio_members(portfolio_id, "balanced")
+            self.assertEqual({row["set_id"]: row.get("excluded_since") for row in members}, {
+                "one.set": None, "two.set": "2026-12-15",
+            })
+            self.assertEqual(path.read_bytes(), original)
+            with self.assertRaisesRegex(ValueError, "no pertenece"):
+                update_manual_portfolio(memory, runtime, {**body, "set_path": "two.set", "operation": "exclude"})
+
+            update_manual_portfolio(memory, runtime, {**body, "operation": "reinstate"})
+            _, members = auditor._portfolio_members(portfolio_id, "balanced")
+            self.assertTrue(all(not row.get("excluded_since") for row in members))
+
+            update_manual_portfolio(memory, runtime, {**body, "operation": "exclude"})
+            update_manual_portfolio(memory, runtime, {**body, "operation": "remove"})
+            update_manual_portfolio(memory, runtime, {**body, "operation": "add", "files": [sets[1]]})
+            _, members = auditor._portfolio_members(portfolio_id, "balanced")
+            self.assertTrue(all(not row.get("excluded_since") for row in members))
+
     def test_member_in_a_second_portfolio_keeps_the_quarantine_date(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
