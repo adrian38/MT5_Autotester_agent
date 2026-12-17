@@ -31,10 +31,10 @@ class ManagerNodeQueueTests(unittest.TestCase):
             }]
             with patch.object(controller, "_start_manual_history") as start:
                 controller._drain_queue()
-            start.assert_called_once_with({"portfolio_id": 109})
+            start.assert_called_once_with({"portfolio_id": 109}, queue_item_id="retry")
             self.assertEqual(controller.queue, [])
 
-    def test_manual_history_queue_keeps_only_latest_request_per_portfolio(self) -> None:
+    def test_manual_history_queue_keeps_latest_request_per_selection(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             project = Path(temp_dir)
             seed = JobController(
@@ -45,13 +45,19 @@ class ManagerNodeQueueTests(unittest.TestCase):
                 {"id": "old", "type": "manual_history", "payload": {"portfolio_id": 109, "to_date": "2025.01.01"}},
                 {"id": "other", "type": "generation", "payload": {"cycles": 1}},
                 {"id": "new", "type": "manual_history", "payload": {"portfolio_id": 109, "to_date": "2026.05.22"}},
+                {"id": "a", "type": "manual_history", "payload": {"portfolio_id": 109, "set_paths": ["a.set"]}},
+                {"id": "b", "type": "manual_history", "payload": {"portfolio_id": 109, "set_paths": ["b.set"]}},
             ]), encoding="utf-8")
             with patch.object(JobController, "_schedule_queue_drain"):
                 controller = JobController(
                     {"node_id": "ic", "project_dir": str(project)},
                     project / "manager_node.json",
                 )
-            self.assertEqual([item["id"] for item in controller.queue], ["new", "other"])
+            self.assertEqual([item["id"] for item in controller.queue], ["old", "other", "a", "b"])
+            self.assertEqual(controller.queue[0]["payload"]["to_date"], "2026.05.22")
+            updated = controller._enqueue("manual_history", {"portfolio_id": 109, "set_paths": ["a.set"]}, "reintento")
+            self.assertEqual(updated["queue_item"]["id"], "a")
+            self.assertEqual(len(controller.queue), 4)
 
     def test_queue_snapshot_stays_pending_while_next_job_starts(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -21,17 +21,19 @@ class JobQueueMixin:
     @staticmethod
     def _coalesce_manual_history_queue(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
-        positions: dict[str, int] = {}
+        positions: dict[tuple[str, tuple[str, ...]], int] = {}
         for item in items:
             payload = item.get("payload") or {}
             portfolio_id = str(payload.get("portfolio_id") or "")
             if item.get("type") != "manual_history" or not portfolio_id:
                 result.append(item)
                 continue
-            if portfolio_id in positions:
-                result[positions[portfolio_id]] = item
+            key = (portfolio_id, tuple(sorted(set(payload.get("set_paths") or ()))))
+            if key in positions:
+                position = positions[key]
+                result[position] = {**item, "id": result[position]["id"]}
                 continue
-            positions[portfolio_id] = len(result)
+            positions[key] = len(result)
             result.append(item)
         return result
 
@@ -120,6 +122,8 @@ class JobQueueMixin:
             "summary": summary,
         }
         self.queue = self._coalesce_manual_history_queue([*self.queue, item])
+        if task_type == "manual_history":
+            task_id = next(row["id"] for row in self.queue if row["payload"] is payload)
         self._persist_queue()
         snapshot = self._queue_snapshot()
         return {
@@ -153,7 +157,7 @@ class JobQueueMixin:
                 elif item.get("type") == "cleanup":
                     self._start_cleanup()
                 elif item.get("type") == "manual_history":
-                    self._start_manual_history(payload)
+                    self._start_manual_history(payload, queue_item_id=item.get("id"))
                 elif item.get("type") == "manual_check":
                     self._start_manual_check(payload)
                 else:

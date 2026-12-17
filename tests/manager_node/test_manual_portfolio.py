@@ -386,10 +386,19 @@ class ManualPortfolioTests(unittest.TestCase):
         })
         config = {"project_dir": str(self.root)}
         build_history_command(config, cfg, self.memory, {"portfolio_id": pid})
+        selected = str(Path(saved["sets_folder"]) / "dos.set")
+        subset, command, _cwd = build_history_command(
+            config, cfg, self.memory, {"portfolio_id": pid, "set_paths": [selected]},
+        )
+        self.assertEqual(subset["set_paths"], [selected])
+        sets = [Path(command[i + 1]).name for i, part in enumerate(command) if part == "--set-file"]
+        self.assertEqual(sets, [f"manual_{pid:06d}_dos.set"])
         update_manual_portfolio(self.memory, self.runtime, {
             "operation": "remove", "portfolio_id": pid,
-            "set_path": str(Path(saved["sets_folder"]) / "dos.set"),
+            "set_path": selected,
         })
+        with self.assertRaisesRegex(ValueError, "ya no pertenece"):
+            build_history_command(config, cfg, self.memory, subset)
 
         _normalized, command, _cwd = build_history_command(
             config, cfg, self.memory, {"portfolio_id": pid},

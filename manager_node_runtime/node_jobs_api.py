@@ -351,4 +351,7 @@ class JobApiMixin:
 
     def manual_portfolio_defaults(self) -> dict[str, Any]:
         cfg, _db_path = self._settings_and_memory()
-        return {**history_defaults(self.config, cfg), "market_experts": market_experts(self.config)}
+        return {
+            **history_defaults(self.config, cfg), "market_experts": market_experts(self.config),
+            "supports_history_set_selection": True,
+        }
