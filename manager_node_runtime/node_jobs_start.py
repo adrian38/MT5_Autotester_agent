@@ -8,7 +8,7 @@ from . import node_commands, node_settings
 from .common import safe_int, utc_now
 from .node_settings import CLEANUP_STAGES
 from .manual_check import MODEL_STAGES, prepare_manual_check
-from .manual_portfolio_history import build_history_command
+from .manual_portfolio_history import build_history_command, prepare_history_request
 
 
 class JobStartMixin:
@@ -367,26 +367,26 @@ class JobStartMixin:
 
     def start_manual_history(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
-            cfg, memory = self._settings_and_memory()
-            normalized, command, cwd = build_history_command(self.config, cfg, memory, payload)
             if self._busy() or self.queue:
+                cfg, memory = self._settings_and_memory()
+                normalized, _, _, _ = prepare_history_request(self.config, cfg, memory, payload)
                 return self._enqueue(
                     "manual_history", normalized,
                     f"Portafolio #{normalized['portfolio_id']} · histórico OHLC",
                 )
-            return self._start_manual_history(normalized, command, cwd)
+            return self._start_manual_history(payload)
 
     def _start_manual_history(
-        self, payload: dict[str, Any], command: list[str] | None = None, cwd=None,
+        self, payload: dict[str, Any], *, queue_item_id: str | None = None,
     ) -> dict[str, Any]:
-        if command is None or cwd is None:
-            cfg, memory = self._settings_and_memory()
-            payload, command, cwd = build_history_command(self.config, cfg, memory, payload)
+        cfg, memory = self._settings_and_memory()
+        payload, command, cwd = build_history_command(self.config, cfg, memory, payload)
         job_id = "manual_history_" + time.strftime("%Y%m%d_%H%M%S")
         log_path = self.runtime_dir / f"{job_id}.log"
         pipeline = [{"action": "manual_history", "cycle": None, "run_id": None}]
         self.state = {
             "job_id": job_id, "job_type": "manual_history", "status": "running", "pid": None,
+            "queue_item_id": queue_item_id,
             "started_at": utc_now(), "finished_at": None, "return_code": None,
             "request": payload, "command": command, "log_path": str(log_path), "error": None,
             "pipeline": pipeline, "current_stage": "manual_history", "current_cycle": None,
