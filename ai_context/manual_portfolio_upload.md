@@ -13,6 +13,11 @@ audit runtime resolves the same files without searching the UBS candidate pool.
 Basenames must be unique across uploaded subfolders because audit artifacts and
 manual report replacement identify a strategy by its set filename.
 
+After a checkout moves, editing its composition resolves old paths by their
+node runtime name, portfolio directory and set filename. The copy must exist
+under the current runtime. Existing SQLite paths remain the strategy identifiers
+for selection and audit exclusions. New uploads use the current runtime path.
+
 For the configured bot, the persisted copy fixes `Risk=0`, `StartLots=0.01`, disables variable lot and
 sets `UseEveryTick=false` for its OHLC baseline. It also applies every immutable
 rule from `ubs/set_rules.py`, including the strategy-dependent NFP rule. The

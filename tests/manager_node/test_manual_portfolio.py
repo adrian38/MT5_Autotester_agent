@@ -225,27 +225,32 @@ class ManualPortfolioTests(unittest.TestCase):
         self.assertEqual(counts, [2, 2])
         self.assertEqual(totals, (2, 2, 2, 0.02))
 
-    def test_one_set_can_be_removed_from_an_existing_manual_portfolio(self) -> None:
-        saved = self._manual("Reducible")
-        update_manual_portfolio(self.memory, self.runtime, {
+    def test_a_relocated_portfolio_accepts_additions_and_removes_a_set_by_its_saved_path(self) -> None:
+        saved = self._manual("Trasladada")
+        original = Path(saved["sets_folder"]) / "uno.set"
+        moved_runtime = self.root / "moved" / self.runtime.name
+        moved_runtime.parent.mkdir()
+        self.runtime.rename(moved_runtime)
+        target = moved_runtime / original.parent.relative_to(self.runtime)
+        update_manual_portfolio(self.memory, moved_runtime, {
             "operation": "add", "portfolio_id": saved["portfolio_id"],
             "files": [self.uploaded("dos.set", "ForceSymbol=XAUUSD\nTimeFrame=M15\nStartLots=0.03\n")],
         })
-        removed = Path(saved["sets_folder"]) / "dos.set"
-        result = update_manual_portfolio(self.memory, self.runtime, {
+        result = update_manual_portfolio(self.memory, moved_runtime, {
             "operation": "remove", "portfolio_id": saved["portfolio_id"],
-            "set_path": str(removed),
+            "set_path": str(original),
         })
         self.assertEqual(result["removed"], 1)
         self.assertEqual(result["strategies"], 1)
         self.assertTrue(result["file_removed"])
-        self.assertFalse(removed.exists())
+        self.assertFalse((target / original.name).exists())
+        self.assertTrue((target / "dos.set").is_file())
         with contextlib.closing(sqlite3.connect(self.memory)) as conn:
             paths = conn.execute(
                 "select set_path from portfolio_allocations where portfolio_id=?",
                 (saved["portfolio_id"],),
             ).fetchall()
-        self.assertEqual(paths, [(str(Path(saved["sets_folder"]) / "uno.set"),)])
+        self.assertEqual(paths, [(str(target / "dos.set"),)])
 
     def test_the_last_set_cannot_be_removed(self) -> None:
         saved = self._manual("No vacia")

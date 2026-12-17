@@ -340,6 +340,23 @@ def _manual_metrics(conn: sqlite3.Connection, portfolio_id: int) -> dict[str, An
     return metrics
 
 
+def _editable_manual_folder(runtime_dir: Path, set_path: str) -> Path | None:
+    folder = manual_portfolio_folder(runtime_dir, set_path)
+    if folder is not None:
+        return folder if folder.resolve().is_relative_to(runtime_dir.resolve()) else None
+    old = Path(set_path)
+    if not old.is_absolute() or ".." in old.parts or old.suffix.lower() != ".set":
+        return None
+    stored = old.parent.parent
+    if (stored.parent.parent.name.casefold(), stored.parent.name.casefold(), old.parent.name.casefold()) != (
+        runtime_dir.name.casefold(), MANUAL_PORTFOLIOS_DIRNAME, MANUAL_SETS_DIRNAME,
+    ):
+        return None
+    folder = runtime_dir.resolve() / MANUAL_PORTFOLIOS_DIRNAME / stored.name
+    target = folder / MANUAL_SETS_DIRNAME
+    return folder if target.resolve() == target and (target / old.name).is_file() else None
+
+
 def _manual_rows(
     conn: sqlite3.Connection, runtime_dir: Path, portfolio_id: int,
 ) -> tuple[list[sqlite3.Row], Path]:
@@ -348,11 +365,11 @@ def _manual_rows(
         "select id,set_path,candidate_id from portfolio_allocations "
         "where portfolio_id=? order by id", (portfolio_id,),
     ).fetchall()
-    folders = manual_portfolio_folders(runtime_dir, (item["set_path"] for item in rows))
-    if not rows or len(folders) != 1:
+    folders = [_editable_manual_folder(runtime_dir, str(item["set_path"])) for item in rows]
+    if not folders or folders[0] is None:
         raise ValueError("La carpeta de sets del portafolio manual no es valida")
     folder = folders[0]
-    if any(manual_portfolio_folder(runtime_dir, item["set_path"]) != folder for item in rows):
+    if any(other is None or _key(other) != _key(folder) for other in folders):
         raise ValueError("Los sets del portafolio manual no comparten una carpeta segura")
     return rows, folder / MANUAL_SETS_DIRNAME
 
@@ -428,14 +445,14 @@ def _add_manual_sets(
 def _remove_manual_set(
     conn: sqlite3.Connection, runtime_dir: Path, portfolio_id: int, set_path: object,
 ) -> dict[str, Any]:
-    rows, _target = _manual_rows(conn, runtime_dir, portfolio_id)
+    rows, target = _manual_rows(conn, runtime_dir, portfolio_id)
     requested = str(set_path or "").strip()
     selected = next((row for row in rows if str(row["set_path"]) == requested), None)
     if selected is None:
         raise ValueError("El set no pertenece a este portafolio manual")
     if len(rows) <= 1:
         raise ValueError("No se puede eliminar el ultimo set; borra el portafolio completo")
-    path = Path(str(selected["set_path"]))
+    path = target / Path(str(selected["set_path"])).name
     temporary = path.with_name(f".deleting-{uuid.uuid4().hex}-{path.name}")
     moved = False
     try:
