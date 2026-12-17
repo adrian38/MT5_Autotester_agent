@@ -100,7 +100,9 @@ def _date(value: Any, label: str) -> str:
     return text
 
 
-def _manual_sets(memory_path: Path, portfolio_id: int) -> tuple[list[Path], set[str]]:
+def _manual_sets(
+    memory_path: Path, portfolio_id: int, payload: dict[str, Any],
+) -> tuple[list[Path], list[str], set[str]]:
     with contextlib.closing(sqlite3.connect(memory_path, timeout=10)) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute("select metrics_json from portfolios where id=?", (portfolio_id,)).fetchone()
@@ -114,10 +116,26 @@ def _manual_sets(memory_path: Path, portfolio_id: int) -> tuple[list[Path], set[
             "select set_path from portfolio_allocations where portfolio_id=? order by id", (portfolio_id,),
         ).fetchall()
         protected = pool_report_names(conn)
-    paths = [Path(str(item["set_path"])).resolve() for item in rows]
+    stored = [str(item["set_path"]) for item in rows]
+    selection = _selected_set_paths(stored, payload)
+    paths = [Path(raw).resolve() for raw in selection or stored]
     if not paths or any(not path.is_file() for path in paths):
         raise ValueError("El portafolio no conserva todos sus archivos .set")
-    return paths, protected
+    return paths, selection, protected
+
+
+def _selected_set_paths(stored: list[str], payload: dict[str, Any]) -> list[str]:
+    if "set_paths" not in payload:
+        return []
+    selected = payload["set_paths"]
+    if not isinstance(selected, list) or not selected or any(
+        not isinstance(path, str) or not path.strip() for path in selected
+    ):
+        raise ValueError("Selecciona al menos un set válido para el histórico OHLC")
+    requested = set(selected)
+    if requested.difference(stored):
+        raise ValueError("Algún set seleccionado ya no pertenece al portafolio")
+    return [path for path in stored if path in requested]
 
 
 def manual_report_stem(portfolio_id: int, set_name: str, market_expert: str = "") -> str:
@@ -213,10 +231,10 @@ def _history_workers(cfg: configparser.ConfigParser, payload: dict[str, Any]) ->
     return use_multiterminal, configured if use_multiterminal else 1
 
 
-def build_history_command(
+def prepare_history_request(
     config: dict[str, Any], cfg: configparser.ConfigParser, memory_path: Path,
     payload: dict[str, Any],
-) -> tuple[dict[str, Any], list[str], Path]:
+) -> tuple[dict[str, Any], list[Path], set[str], int]:
     portfolio_id = int(payload.get("portfolio_id") or 0)
     if portfolio_id <= 0:
         raise ValueError("Falta el portafolio")
@@ -225,20 +243,34 @@ def build_history_command(
     to_date = _date(payload.get("to_date") or defaults["to_date"], "La fecha final")
     if from_date > to_date:
         raise ValueError("La fecha inicial no puede ser posterior a la final")
-    project = Path(str(config["project_dir"])).expanduser().resolve()
-    settings = _settings_path(config)
     use_multiterminal, workers = _history_workers(cfg, payload)
-    paths, protected = _manual_sets(memory_path, portfolio_id)
+    paths, selection, protected = _manual_sets(memory_path, portfolio_id, payload)
     required = required_market_experts(paths)
     if required:
-        require_principal_market_terminal(settings, required)
+        require_principal_market_terminal(_settings_path(config), required)
         use_multiterminal, workers = False, 1
+    normalized = {
+        "portfolio_id": portfolio_id, "from_date": from_date, "to_date": to_date,
+        "model": 1, "use_multiterminal": use_multiterminal,
+    }
+    if selection:
+        normalized["set_paths"] = selection
+    return normalized, paths, protected, workers
+
+
+def build_history_command(
+    config: dict[str, Any], cfg: configparser.ConfigParser, memory_path: Path,
+    payload: dict[str, Any],
+) -> tuple[dict[str, Any], list[str], Path]:
+    normalized, paths, protected, workers = prepare_history_request(config, cfg, memory_path, payload)
+    portfolio_id = normalized["portfolio_id"]
+    project = Path(str(config["project_dir"])).expanduser().resolve()
     command = [
         str(config.get("python_executable") or sys.executable), "-u", str(project / "run_tests.py"),
         "--template", str(_template_path(config, cfg)), "--multi-terminal",
-        "--terminals-config", str(settings), "--max-workers", str(workers),
+        "--terminals-config", str(_settings_path(config)), "--max-workers", str(workers),
         "--infer-tester-from-set", "--prefer-set-path-timeframe", "--portfolio-experts", "--model", "1",
-        "--from-date", from_date, "--to-date", to_date,
+        "--from-date", normalized["from_date"], "--to-date", normalized["to_date"],
     ]
     broker = str(config.get("broker") or cfg.get("General", "ubs_broker", fallback="ROBOFOREX")).upper()
     _add_symbol_options(command, cfg, broker)
@@ -250,8 +282,4 @@ def build_history_command(
     _refuse_pool_report_overwrite(copies, protected)
     for path in copies:
         command.extend(["--set-file", str(path)])
-    normalized = {
-        "portfolio_id": portfolio_id, "from_date": from_date, "to_date": to_date,
-        "model": 1, "use_multiterminal": use_multiterminal,
-    }
     return normalized, command, project
