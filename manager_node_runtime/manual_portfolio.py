@@ -36,6 +36,7 @@ from ubs.db import connect_memory
 from ubs.set_rules import normalize_generated_set_text
 from ubs.set_utils import read_set_with_encoding, set_use_every_tick_text, write_set_text
 
+from .manual_portfolio_audit import _change_manual_audit_start, _manual_member_path, _manual_metrics
 from .portfolio_save import _PortfolioPersistence
 
 
@@ -322,24 +323,6 @@ def _portfolio_id(payload: dict[str, Any]) -> int:
     return portfolio_id
 
 
-def _manual_metrics(conn: sqlite3.Connection, portfolio_id: int) -> dict[str, Any]:
-    row = conn.execute(
-        "select metrics_json from portfolios where id=? and "
-        "coalesce(nullif(portfolio_scope,''),'full_history')='full_history'",
-        (portfolio_id,),
-    ).fetchone()
-    if row is None:
-        raise ValueError(f"No existe el portafolio manual #{portfolio_id}")
-    try:
-        metrics = json.loads(row["metrics_json"] or "{}")
-    except (TypeError, json.JSONDecodeError) as exc:
-        raise ValueError("El portafolio no conserva su origen manual") from exc
-    inputs = metrics.get("inputs") if isinstance(metrics, dict) else {}
-    if not isinstance(inputs, dict) or not inputs.get("manual_portfolio"):
-        raise ValueError("Solo se pueden editar los sets de un portafolio manual")
-    return metrics
-
-
 def _manual_rows(
     conn: sqlite3.Connection, runtime_dir: Path, portfolio_id: int,
 ) -> tuple[list[sqlite3.Row], Path]:
@@ -384,6 +367,7 @@ def _update_expert_labels(
     labels = metrics["inputs"].setdefault("manual_experts", {})
     if removed:
         labels.pop(Path(removed).name, None)
+        metrics["inputs"].get("manual_audit_starts", {}).pop(removed, None)
         metrics["inputs"].get("manual_audit_exclusions", {}).pop(removed, None)
         metrics["inputs"].get("manual_audit_exclusion_sources", {}).pop(removed, None)
     labels.update(additions)
@@ -486,12 +470,7 @@ def _change_manual_audit_exclusion(
     todas y manda en `source_portfolio_id` aquella desde la que se pulsó.
     """
     metrics = _manual_metrics(conn, portfolio_id)
-    requested = str(set_path or "").strip()
-    if not conn.execute(
-        "select 1 from portfolio_allocations where portfolio_id=? and set_path=?",
-        (portfolio_id, requested),
-    ).fetchone():
-        raise ValueError("El set no pertenece a este portafolio manual")
+    requested = _manual_member_path(conn, portfolio_id, set_path)
     dates = metrics["inputs"].setdefault("manual_audit_exclusions", {})
     sources = metrics["inputs"].setdefault("manual_audit_exclusion_sources", {})
     if not exclude:
@@ -523,13 +502,17 @@ def update_manual_portfolio(
             return _add_manual_sets(conn, runtime_dir, portfolio_id, payload.get("files"))
         if operation == "remove":
             return _remove_manual_set(conn, runtime_dir, portfolio_id, payload.get("set_path"))
+        if operation == "set-audit-start":
+            return _change_manual_audit_start(
+                conn, portfolio_id, payload.get("set_path"), payload.get("audit_started_on"),
+            )
         if operation in {"exclude", "reinstate"}:
             return _change_manual_audit_exclusion(
                 conn, portfolio_id, payload.get("set_path"), exclude=operation == "exclude",
                 source_portfolio_id=payload.get("source_portfolio_id"),
             )
         conn.rollback()
-        raise ValueError("La operacion debe ser add, remove, exclude o reinstate")
+        raise ValueError("La operacion debe ser add, remove, exclude, reinstate o set-audit-start")
 
 
 def create_manual_portfolio(

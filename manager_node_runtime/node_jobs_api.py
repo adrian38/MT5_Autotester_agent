@@ -18,6 +18,7 @@ from .manual_portfolio import (
     mark_manual_audit_exclusions,
     update_manual_portfolio,
 )
+from .manual_portfolio_audit import mark_manual_audit_starts
 from .manual_portfolio_history import history_defaults, market_experts, validate_market_uploads
 from .portfolio_save import (
     exclude_portfolio_members_payload,
@@ -191,6 +192,7 @@ class JobApiMixin:
             project, str(listing["node"]["broker"] or ""), db_path, selected["members"],
         )
         mark_manual_audit_exclusions(selected["members"], selected["metrics"]["inputs"])
+        mark_manual_audit_starts(selected["members"], selected["metrics"]["inputs"])
         return {"node":listing["node"],"scope":listing["scope"],"portfolio":selected,"observed_at":utc_now()}
 
     def save_portfolio(self, payload: dict[str, Any]) -> dict[str, Any]:

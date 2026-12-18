@@ -1,5 +1,11 @@
 # Manual portfolio uploaded from a set folder
 
+The manual inventory can update a set's optional audit start date. The node
+stores it by set path in `metrics.inputs.manual_audit_starts` and includes it
+in the member snapshot. Clearing the date restores the regular audit window.
+Ordinary audits and gap recovery both batch the tester by each set's active
+date range. The OHLC history uses its own dates.
+
 `POST /api/v1/portfolios/manual` is the node-owned half of the manager's
 `Solo portafolio` screen. It accepts a named A/M/C mode plus base64 `.set`
 files, infers their symbol/timeframe through the regular tester parser and

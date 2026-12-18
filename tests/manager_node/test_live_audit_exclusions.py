@@ -22,6 +22,70 @@ class _ManualPortfolioOwner(JobApiMixin, FakeOwner):
 
 
 class LiveAuditExclusionsTests(unittest.TestCase):
+    def test_manual_start_is_optional_and_reaches_the_auditor(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            memory, runtime = project / "memory.sqlite", project / "runtime"
+            content = base64.b64encode(b"ForceSymbol=EURUSD\nTimeFrame=H1\nStartLots=0.02\n").decode()
+            sets = [{"name": name, "content": content} for name in ("one.set", "two.set")]
+            saved = create_manual_portfolio(memory, runtime, {"name": "Manual", "files": sets})
+            portfolio_id = saved["portfolio_id"]
+            path = Path(saved["sets_folder"]) / "two.set"
+            owner = _ManualPortfolioOwner("idle")
+            owner.config.update(project_dir=str(project), memory_path=str(memory))
+            auditor = LiveAuditController(owner, runtime)
+            body = {"portfolio_id": portfolio_id, "set_path": str(path), "operation": "set-audit-start"}
+            def update(stamp: str) -> dict:
+                return update_manual_portfolio(memory, runtime, {**body, "audit_started_on": stamp})
+
+            with self.assertRaisesRegex(ValueError, "fecha de inicio"):
+                update("2026-02-30")
+            self.assertEqual(update("2026-12-15")["audit_started_on"], "2026-12-15")
+            _, members = auditor._portfolio_members(portfolio_id, "balanced")
+            self.assertEqual({row["set_id"]: row.get("audit_started_on") for row in members}, {
+                "one.set": None, "two.set": "2026-12-15",
+            })
+            self.assertEqual(update("")["audit_started_on"], "")
+            _, members = auditor._portfolio_members(portfolio_id, "balanced")
+            self.assertTrue(all(not row.get("audit_started_on") for row in members))
+
+            update("2026-12-16")
+            update_manual_portfolio(memory, runtime, {**body, "operation": "remove"})
+            update_manual_portfolio(memory, runtime, {**body, "operation": "add", "files": [sets[1]]})
+            _, members = auditor._portfolio_members(portfolio_id, "balanced")
+            self.assertTrue(all(not row.get("audit_started_on") for row in members))
+
+    def test_tester_recovers_only_the_active_interval_for_each_set(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            controller = LiveAuditController(FakeOwner("idle"), Path(directory))
+            controller._update = Mock()
+            members = [
+                {"candidate_id": "undated"},
+                {"candidate_id": "started", "audit_started_on": "2026-12-15"},
+                {"candidate_id": "partial", "audit_started_on": "2026-12-15", "excluded_since": "2026-12-18"},
+                {"candidate_id": "future", "audit_started_on": "2026-12-21"},
+            ]
+            controller._portfolio_members = Mock(return_value=({}, members))
+            controller._prepare_member_sets = Mock(
+                side_effect=lambda _, rows, path: ([path / row["candidate_id"] for row in rows], {}),
+            )
+            controller._execute_tester_batch = Mock(return_value={})
+            controller._collect_tester_reports = Mock(return_value=([], [], {}, []))
+            start = datetime.fromisoformat("2026-12-10T00:00:00+00:00")
+            end = datetime.fromisoformat("2026-12-20T23:59:59+00:00")
+            *_, execution = controller._run_tester(request(), "run", start, end)
+            batches = {
+                call.args[3][0].name: (call.args[4].date().isoformat(), call.args[5].date().isoformat())
+                for call in controller._execute_tester_batch.call_args_list
+            }
+            self.assertEqual(batches, {
+                "undated": ("2026-12-10", "2026-12-20"),
+                "started": ("2026-12-15", "2026-12-20"),
+                "partial": ("2026-12-15", "2026-12-18"),
+            })
+            self.assertEqual(execution["set_count"], 3)
+            self.assertEqual(execution["_selected_members"], members)
+
     def test_manual_exclusion_survives_retries_and_reaches_the_auditor(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)

@@ -435,30 +435,43 @@ class LiveAuditTesterMixin:
             tester_trades.extend(self._report_trades(strategy, report))
         return tester_trades, qualities, strategies, strategy_artifacts
 
+    @staticmethod
+    def _member_tester_period(
+        member: dict[str, Any], period_start: datetime, period_end: datetime,
+    ) -> tuple[datetime, datetime] | None:
+        first, cutoff = member.get("audit_started_on"), member.get("excluded_since")
+        start, end = period_start, period_end
+        if first:
+            start = max(start, datetime.fromisoformat(first).replace(tzinfo=start.tzinfo))
+        if cutoff:
+            end = min(end, datetime.fromisoformat(cutoff).replace(tzinfo=end.tzinfo))
+        if (first and date.fromisoformat(first) >= end.date()) or (cutoff and start >= end):
+            return None
+        return start, end
+
     def _run_tester(
         self, request: dict[str, Any], audit_id: str, period_start: datetime, period_end: datetime
     ) -> tuple[list[dict[str, Any]], list[float], dict[str, int], list[dict[str, Any]], dict[str, Any]]:
         detail, members = self._portfolio_members(request["portfolio_id"], request["portfolio_type"])
-        active = [
-            member for member in members
-            if not member.get("excluded_since") or period_start.date() < date.fromisoformat(member["excluded_since"])
+        eligible = [
+            (member, period) for member in members
+            if (period := self._member_tester_period(member, period_start, period_end)) is not None
         ]
+        active = [member for member, _ in eligible]
         execution = {"portfolio_type": request["portfolio_type"], "set_count": len(active), "_selected_members": members}
         if not active:
-            self._update(request["audit_key"], "testing", "Todas las estrategias están excluidas en este periodo.")
+            self._update(request["audit_key"], "testing", "Ninguna estrategia está activa en este periodo.")
             return [], [], {}, [], execution
         work, sets_dir, reports_dir, configs_dir, logs_dir = self._audit_work_dirs(request, audit_id)
         set_files, member_by_stem = self._prepare_member_sets(request, active, sets_dir)
-        batches: dict[datetime, list[Path]] = {}
-        for path, member in zip(set_files, active, strict=True):
-            stamp = member.get("excluded_since")
-            end = min(period_end, datetime.fromisoformat(stamp).replace(tzinfo=period_end.tzinfo)) if stamp else period_end
-            batches.setdefault(end, []).append(path)
+        batches: dict[tuple[datetime, datetime], list[Path]] = {}
+        for path, (_, (start, end)) in zip(set_files, eligible, strict=True):
+            batches.setdefault((end, start), []).append(path)
         batch_details = []
-        for end, files in sorted(batches.items(), reverse=True):
+        for (end, start), files in sorted(batches.items(), reverse=True):
             self._honour_stop_request()
             batch_details.append(self._execute_tester_batch(
-                request, detail, (work, reports_dir, configs_dir, logs_dir), files, period_start, end,
+                request, detail, (work, reports_dir, configs_dir, logs_dir), files, start, end,
             ))
         execution.update(batch_details[0], set_count=len(set_files))
         if len(batch_details) > 1:
@@ -487,6 +500,7 @@ class LiveAuditTesterMixin:
             "terminal_profiles": terminal_names,
             "terminal_validations": terminals.validations,
             "use_multiterminal": multiterminal,
+            "tester_from_date": period_start.date().isoformat(),
             "tester_to_date": period_end.date().isoformat(),
         }
         self._update(
