@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 from backtest.experts import create_ini, load_set_files, profile_expert_for_job
 from backtest.main import build_jobs, pin_direct_market_test, terminal_profiles_for_run
-from backtest.portfolio_experts import market_set, without_marker
+from backtest.portfolio_experts import MarketSet, market_set, without_marker
 from backtest.symbols import read_set_text
 from backtest.terminals import load_terminal_profiles
 from manager_node_runtime.live_audit_tester import LiveAuditTesterMixin
@@ -208,3 +208,29 @@ class ManualPortfolioMarketTests(unittest.TestCase):
         self.assertEqual(without_marker(read_set_text(target)), without_marker(read_set_text(source)))
         self.assertEqual(prepared["artifact"]["tester_lot"], 0.03)
         self.assertEqual(prepared["artifact"]["market_expert"], "The Gold Reaper MT5.ex5")
+
+    def test_audit_adapts_range_reaper_inputs_to_axi_us50_live(self) -> None:
+        body = "Use_EURJPY=true\nSym_EURJPY=EURJPY.sa\nSym_GER40=GER40.sa||metadata\nComment=EURJPY.sa\n"
+        expected = "Use_EURJPY=true\nSym_EURJPY=EURJPY\nSym_GER40=GER40||metadata\nComment=EURJPY.sa\n"
+        sets = self.root / "audit" / "sets"
+        sets.mkdir(parents=True)
+        source = self.root / "range.set"
+        audit = LiveAuditTesterMixin()
+        audit._resolve_set = Mock(return_value=source)
+        audit._tester_lot = Mock(return_value=(0.05, 0.05, None, None, 1))
+        audit._set_parameter = Mock(return_value="")
+        for expert, server, symbol, inputs in (
+            ("The Range Reaper.ex5", "Axi-US50-Live", "EURJPY", expected),
+            ("The Range Reaper.ex5", "Axi-US51-Live", "EURJPY.sa", body),
+            ("Other.ex5", "Axi-US50-Live", "EURJPY", body),
+        ):
+            with self.subTest(expert=expert, server=server):
+                original = MarketSet(expert, "EURJPY.sa", "M1", 0.05).annotate(body)
+                source.write_text(original, encoding="utf-16")
+                target, _ = audit._prepare_member_set(
+                    1, {"set_path": str(source), "symbol": "EURJPY.sa"},
+                    {"tester_server": server, "tester_login": ""}, sets, {}, {},
+                )
+                self.assertEqual(market_set(target).symbol, symbol)
+                self.assertEqual(without_marker(target.read_text(encoding="utf-16")), inputs)
+                self.assertEqual(source.read_text(encoding="utf-16"), original)

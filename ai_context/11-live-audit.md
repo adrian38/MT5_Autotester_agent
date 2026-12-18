@@ -44,6 +44,13 @@ files written internally by `run_tests.py`. The verified run created six
 UTF-16 set copies with exactly one `StartLots` each and 27 log/text artifacts
 with no persisted password or configured secret.
 
+On 2026-12-18, nine The Range Reaper sets in Axi_Gamble (#110) failed on
+`Axi-US50-Live`. The Tester downloaded ticks for names such as `EURJPY`, but
+the EA requested `Sym_EURJPY=EURJPY.sa` and exited from `OnInit`. The runner
+reported zero bars and ticks. The audit now strips `.sa` from that EA's
+`Sym_*` inputs in the temporary copy for this server, alongside the existing
+normalization of the Tester symbol.
+
 ## Auditable comparison contract
 
 The runtime persists one safe JSON row per tester trade in

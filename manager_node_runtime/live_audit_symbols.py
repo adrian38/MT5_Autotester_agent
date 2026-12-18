@@ -27,6 +27,17 @@ _SET_SYMBOL_PARAMETER = re.compile(
     r"^(\s*\ufeff?(?:ForceSymbol|Symbol)\s*=\s*)([^\s|]+)(?=\s*(?:\|\||$))",
     flags=re.IGNORECASE | re.MULTILINE,
 )
+_RANGE_REAPER_SYMBOL_WITH_STANDARD_SUFFIX = re.compile(
+    r"^(\s*\ufeff?Sym_[A-Za-z0-9_]+\s*=\s*)([^\s|]+)\.sa(?=\s*(?:\|\||$))",
+    flags=re.IGNORECASE | re.MULTILINE,
+)
+
+
+def normalize_market_audit_inputs(text: str, filename: str, tester_server: str) -> str:
+    """Adapt The Range Reaper's market inputs for the unsuffixed AXI server."""
+    if filename.casefold() == "the range reaper.ex5" and tester_server.strip().casefold() in _UNSUFFIXED_AXI_SERVERS:
+        return _RANGE_REAPER_SYMBOL_WITH_STANDARD_SUFFIX.sub(r"\1\2", text)
+    return text
 
 
 def audit_symbol_key(symbol: object) -> str:

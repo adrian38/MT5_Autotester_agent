@@ -14,7 +14,7 @@ from backtest.parallel import runner_failure_summary
 from backtest.portfolio_experts import market_set_from_text, required_market_experts, require_principal_market_terminal
 
 from .live_audit_helpers import audit_set_name, _member_strategy_id, _metric_number, _read_set_text, _redact_log_files, _redact_runner_output
-from .live_audit_symbols import normalize_live_audit_set_symbols
+from .live_audit_symbols import normalize_live_audit_set_symbols, normalize_market_audit_inputs
 
 AUDIT_EVERY_TICK = ("UseEveryTick", "true")
 """Todo set que una auditoria manda al tester revisa cada tick.
@@ -115,7 +115,8 @@ class LiveAuditTesterMixin:
             symbol_field = normalize_live_audit_set_symbols(
                 f"Symbol={selected.symbol}", request["tester_server"], broker_symbols, request["tester_login"],
             )
-            text = replace(selected, symbol=symbol_field.split("=", 1)[1]).annotate(text)
+            inputs = normalize_market_audit_inputs(text, selected.filename, request["tester_server"])
+            text = replace(selected, symbol=symbol_field.split("=", 1)[1]).annotate(inputs)
         else:
             text = self._set_value(text, "StartLots", f"{lots[1]:.8f}".rstrip("0").rstrip("."))
             text = self._set_value(text, *AUDIT_EVERY_TICK)
