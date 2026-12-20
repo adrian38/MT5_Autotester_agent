@@ -441,33 +441,39 @@ paréntesis del ping, y `_server_name` le quita esa cola. Dos avisos:
   `describe()` perdía su mejor pista. `terminal_log_files` acepta ya sólo los
   diarios `YYYYMMDD.log`.
 
-## Cuenta real MT4 en una cartera manual (2026-12-20)
+## Estrategias de una cartera manual que operan en una MT4 (2026-12-20)
 
-Una cartera manual puede auditarse contra un EA que corre en una MT4: el gecko
-de `axi_select_1`, cartera manual de RoboForex, opera en una MT4 de RoboForex.
-El uso lo declara con `source_terminal=mt4` (por defecto `mt5`), y la pantalla
-del manager sólo ofrece el selector a las carteras manuales. **El tester no
-cambia**: sigue ejecutando los sets en las MT5 del agente con la cuenta de
-pruebas, y se restauran como siempre.
+En el uso #177 (`AXI_select_mt4_ubs`, cartera manual) el Gecko (`GA_01.set`,
+`manual:13`) opera en una MT4 de RoboForex con su propio login; las otras siete
+estrategias, en la cuenta MT5 del uso. El uso lo declara con `mt4_strategies`
+y la cuenta `mt4_login`/`mt4_server`/`mt4_password` (`_mt4_fields` en
+`normalize_request`). **La cuenta del uso sigue saliendo de MT5 como siempre**
+y **el tester no cambia**. El primer diseño, `source_terminal` (el uso entero
+desde una MT4), se retiró el mismo día sin llegar a ejecutarse: la MT4 es de
+una estrategia, no del portafolio.
 
-`live_audit._extract_real_account` despacha a
-`live_audit_mt4_source.extract_real_mt4`, que:
+`live_audit._extract_real_account`, después de MT5, llama a
+`live_audit_mt4_source.extract_mt4_strategies`, que sin estrategias marcadas
+devuelve `None` y no toca la MT4. Con ellas:
 
-- rechaza el uso si el portafolio no es manual (`metrics.inputs.manual_portfolio`);
-- abre el primer `[MT4Terminal.N]` activo del broker con la cuenta del uso
+- rechaza el uso si el portafolio no es manual (`metrics.inputs.manual_portfolio`)
+  o si la cuenta MT4 está incompleta;
+- abre el primer `[MT4Terminal.N]` activo del broker con esa cuenta
   (`live_account_mt4.export_mt4_account_history`, compartido con el sondeo),
-  exporta el Statement nativo a `reports/real_account_mt4_report.html` y
-  cierra la terminal; no entra en `real_account_terminals`;
-- lee ese HTML con `portfolio_manager/mt4_account_history.py`, copia idéntica
-  de la del manager: comentario del EA en el `title` del ticket sin el sufijo
-  `[sl]`/`[tp]`, símbolo con la raíz en mayúsculas y el `point` de cada
-  símbolo sacado de los decimales con que MT4 escribe el precio, porque MT4 no
-  tiene API a la que preguntárselo.
+  exporta el Statement a `reports/real_account_mt4_report.html` y cierra la
+  terminal. **Antes cierra cualquier MT4 abierta en esa ruta**: si es la que
+  tiene al Gecko operando, la auditoría lo para;
+- lee el HTML con `portfolio_manager/mt4_account_history.py`, copia idéntica
+  de la del manager (comentario del `title` del ticket sin `[sl]`/`[tp]`,
+  raíz del símbolo en mayúsculas, `point` sacado de los decimales del precio).
 
-El payload marca `real_trades_source=native_terminal_report` y
-`source_terminal=mt4`, así que el manager vuelve a leer las reales de ese mismo
-HTML al reanalizar. El agente publica `capabilities.live_audit_mt4_source`, y
-el manager no lanza a mano un uso MT4 contra un agente que no la anuncie.
+Lo publica **aparte**, en `last_payload.mt4_source` (`strategies`, cierres,
+abiertas al final, `symbol_points`, login, informe nativo), no en
+`real_trades`: el manager relee el informe MT5 al analizar y reescribe esa
+lista. Allí se juntan y se impide que una real cruce de cuenta al emparejar
+(`live_audit_mt4_trades.py` del manager). El agente anuncia
+`capabilities.live_audit_mt4_strategies`, y el manager no lanza a mano un uso
+con estrategias MT4 contra un agente que no la anuncie.
 
 Con el mismo cambio se portó del manager `LAST_DAY_MARGINS` a
 `mt4_native_history_report.py`: el «To» del Custom Period de MT4 deja fuera su

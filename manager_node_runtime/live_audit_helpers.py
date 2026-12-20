@@ -186,12 +186,17 @@ def _as_bool(value: Any) -> bool:
     return str(value if value is not None else "").strip().casefold() in {"1", "true", "on", "si", "sí"}
 
 
-def _source_terminal(value: Any) -> str:
-    """De qué terminal sale el historial real: MT5, o la MT4 de una cartera manual."""
-    terminal = str(value or "mt5").strip().lower()
-    if terminal not in {"mt5", "mt4"}:
-        raise ValueError("source_terminal debe ser mt5 o mt4")
-    return terminal
+def _mt4_fields(value: dict[str, Any]) -> dict[str, Any]:
+    """Estrategias de una cartera manual que leen sus reales de una cuenta MT4."""
+    raw = value.get("mt4_strategies") or []
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError("mt4_strategies debe ser una lista de estrategias")
+    return {
+        "mt4_strategies": list(dict.fromkeys(str(item).strip() for item in raw if str(item).strip())),
+        "mt4_login": str(value.get("mt4_login") or "").strip(),
+        "mt4_server": str(value.get("mt4_server") or "").strip(),
+        "mt4_password": str(value.get("mt4_password") or ""),
+    }
 
 
 def normalize_request(payload: dict[str, Any]) -> dict[str, Any]:
@@ -212,10 +217,10 @@ def normalize_request(payload: dict[str, Any]) -> dict[str, Any]:
         "source_login": str(value.get("source_login") or "").strip(),
         "source_server": str(value.get("source_server") or "").strip(),
         "source_password": str(value.get("source_password") or ""),
-        "source_terminal": _source_terminal(value.get("source_terminal")),
         "tester_login": str(value.get("tester_login") or "").strip(),
         "tester_server": str(value.get("tester_server") or "").strip(),
         "tester_password": str(value.get("tester_password") or ""),
+        **_mt4_fields(value),
         "restore_login": str(value.get("restore_login") or "").strip(),
         "restore_server": str(value.get("restore_server") or "").strip(),
         "restore_password": str(value.get("restore_password") or ""),

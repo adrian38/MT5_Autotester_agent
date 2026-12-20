@@ -1,4 +1,4 @@
-"""La cuenta real de una cartera manual leída desde la terminal MT4 del agente."""
+"""Las reales de las estrategias de una cartera manual que operan en una MT4."""
 from __future__ import annotations
 
 import tempfile
@@ -93,78 +93,101 @@ class Mt4StatementReaderTests(unittest.TestCase):
         self.assertEqual(history.currency, "USD")
 
 
-class RequestTests(unittest.TestCase):
-    def test_the_real_account_terminal_defaults_to_mt5(self) -> None:
-        self.assertEqual(normalize_request(request())["source_terminal"], "mt5")
-        self.assertEqual(
-            normalize_request({**request(), "source_terminal": "MT4"})["source_terminal"], "mt4",
-        )
+MT4_USE = {
+    "mt4_strategies": ["manual:13"], "mt4_login": "5001",
+    "mt4_server": "RoboForex-Pro", "mt4_password": "gecko-secret",
+}
 
-    def test_an_unknown_terminal_is_rejected(self) -> None:
-        with self.assertRaisesRegex(ValueError, "source_terminal"):
-            normalize_request({**request(), "source_terminal": "ctrader"})
+
+class RequestTests(unittest.TestCase):
+    def test_no_strategy_reads_from_mt4_by_default(self) -> None:
+        normalized = normalize_request(request())
+        self.assertEqual(normalized["mt4_strategies"], [])
+        self.assertEqual(normalized["mt4_password"], "")
+
+    def test_the_mt4_account_and_its_strategies_arrive_clean(self) -> None:
+        normalized = normalize_request(
+            {**request(), **MT4_USE, "mt4_strategies": ["manual:13", " manual:13", ""]},
+        )
+        self.assertEqual(normalized["mt4_strategies"], ["manual:13"])
+        self.assertEqual((normalized["mt4_login"], normalized["mt4_server"]), ("5001", "RoboForex-Pro"))
+
+    def test_strategies_must_be_a_list(self) -> None:
+        with self.assertRaisesRegex(ValueError, "mt4_strategies"):
+            normalize_request({**request(), "mt4_strategies": "manual:13"})
 
 
 class ExtractTests(unittest.TestCase):
     def _controller(self, manual: bool) -> SimpleNamespace:
         detail = {"metrics": {"inputs": {"manual_portfolio": manual}}}
-        return SimpleNamespace(_portfolio_members=lambda *_args: (detail, []))
+        return SimpleNamespace(
+            _portfolio_members=lambda *_args: (detail, []), _update=mock.Mock(),
+        )
 
     def _export(self, _controller, account, destination, _start, _end):
         destination.write_text(mt4_statement(account["login"]), encoding="utf-8")
         return {"filename": destination.name, "native_terminal_report": True}, "MT4 1"
 
-    def test_a_manual_portfolio_reads_its_trades_from_the_mt4_statement(self) -> None:
+    def test_without_mt4_strategies_the_mt4_is_not_touched(self) -> None:
+        with mock.patch.object(live_audit_mt4_source, "export_mt4_account_history") as export:
+            self.assertIsNone(live_audit_mt4_source.extract_mt4_strategies(
+                self._controller(True), normalize_request(request()), Path("unused"), *PERIOD,
+            ))
+        export.assert_not_called()
+
+    def test_the_mt4_account_is_read_from_its_statement(self) -> None:
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(
             live_audit_mt4_source, "export_mt4_account_history", side_effect=self._export,
         ) as export:
-            path = Path(folder) / "real_account_mt4_report.html"
-            trades, points, account = live_audit_mt4_source.extract_real_mt4(
-                self._controller(True), {**request(), "source_terminal": "mt4"}, *PERIOD, path,
+            source = live_audit_mt4_source.extract_mt4_strategies(
+                self._controller(True), {**request(), **MT4_USE}, Path(folder), *PERIOD,
             )
         sent = export.call_args.args[1]
         self.assertEqual((sent["login"], sent["server"], sent["password"]),
-                         ("111", "IC-Real", "real-secret"))
-        self.assertEqual([trade["position_id"] for trade in trades], [1001])
-        self.assertEqual(points["XAUUSD"], .01)
-        self.assertEqual(account["terminal"], "mt4")
-        self.assertEqual(account["native_report"]["capture_terminal_profile"], "MT4 1")
-        detail = account["history_detail"]
-        self.assertEqual(detail["real_trades_source"], "native_terminal_report")
-        self.assertEqual(len(detail["open_positions_at_period_end"]), 2)
+                         ("5001", "RoboForex-Pro", "gecko-secret"))
+        self.assertEqual(export.call_args.args[2].name, "real_account_mt4_report.html")
+        self.assertEqual(source["strategies"], ["manual:13"])
+        self.assertEqual([trade["position_id"] for trade in source["real_trades"]], [1001])
+        self.assertEqual(source["real_trades"][0]["close_time"], "2026-12-16T15:45:54+00:00")
+        self.assertEqual(len(source["open_positions_at_period_end"]), 2)
+        self.assertEqual(source["symbol_points"]["USDJPY"], .001)
+        self.assertEqual(source["native_report"]["capture_terminal_profile"], "MT4 1")
+        self.assertNotIn("gecko-secret", repr(source))
 
     def test_only_a_manual_portfolio_may_read_from_mt4(self) -> None:
         with mock.patch.object(live_audit_mt4_source, "export_mt4_account_history") as export:
             with self.assertRaisesRegex(ValueError, "cartera manual"):
-                live_audit_mt4_source.extract_real_mt4(
-                    self._controller(False), request(), *PERIOD, Path("unused.html"),
+                live_audit_mt4_source.extract_mt4_strategies(
+                    self._controller(False), {**request(), **MT4_USE}, Path("unused"), *PERIOD,
+                )
+        export.assert_not_called()
+
+    def test_an_incomplete_mt4_account_is_refused(self) -> None:
+        with mock.patch.object(live_audit_mt4_source, "export_mt4_account_history") as export:
+            with self.assertRaisesRegex(ValueError, "password"):
+                live_audit_mt4_source.extract_mt4_strategies(
+                    self._controller(True), {**request(), **MT4_USE, "mt4_password": ""},
+                    Path("unused"), *PERIOD,
                 )
         export.assert_not_called()
 
 
-class AuditDispatchTests(LiveAuditTestBase, unittest.TestCase):
-    def test_an_mt4_use_skips_the_mt5_api_and_keeps_the_mt4_report(self) -> None:
+class AuditTests(LiveAuditTestBase, unittest.TestCase):
+    def test_the_use_account_stays_mt5_and_the_mt4_goes_apart(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
-            owner, controller = self._controller(Path(folder), "idle")
-            controller._extract_real = mock.Mock(side_effect=AssertionError("no MT5"))
-            now = datetime.now(timezone.utc)
-            trade = {
-                "strategy": "one", "symbol": "EURUSD", "side": "buy", "open_time": now,
-                "close_time": now, "open_price": 1.1, "close_price": 1.1, "volume": .01,
-                "profit": 1.0,
-            }
-            extracted = (
-                [trade], {"EURUSD": .00001},
-                {"login": "111", "terminal": "mt4", "history_detail": {},
-                 "native_report": {"filename": "real_account_mt4_report.html",
-                                   "native_terminal_report": True}},
-            )
-            with mock.patch.object(live_audit, "extract_real_mt4", return_value=extracted) as mt4:
-                controller.start({**request(), "source_terminal": "mt4"})
+            _owner, controller = self._controller(Path(folder), "idle")
+            published = {"strategies": ["manual:13"], "real_trades": [{"position_id": 1004}]}
+            with mock.patch.object(
+                live_audit, "extract_mt4_strategies", return_value=published,
+            ) as mt4:
+                controller.start({**request(), **MT4_USE})
                 state = self._wait(controller)
             self.assertEqual(state["status"], "completed", state.get("error"))
-            self.assertEqual(mt4.call_args.args[-1].name, "real_account_mt4_report.html")
-            controller._extract_real.assert_not_called()
+            self.assertEqual(mt4.call_args.args[1]["mt4_strategies"], ["manual:13"])
+            payload = state["last_payload"]
+            self.assertEqual(payload["mt4_source"], published)
+            self.assertEqual(len(payload["real_trades"]), 1)
+            self.assertNotIn("gecko-secret", repr(state))
 
 
 if __name__ == "__main__":
