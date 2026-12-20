@@ -99,7 +99,7 @@ class JobApiMixin:
                 "live_account_snapshot": True,
                 "live_account_snapshot_stop": True,
                 "live_account_audit": True, "live_audit_restore_account": True,
-                "live_audit_manual_reports": True,
+                "live_audit_manual_reports": True, "live_audit_mt4_source": True,
                 "live_audit_stop": True,
                 # La comprobación manual de las estrategias nuevas de un
                 # portafolio. El manager la exige antes de ofrecer el botón:

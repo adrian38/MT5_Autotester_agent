@@ -186,6 +186,14 @@ def _as_bool(value: Any) -> bool:
     return str(value if value is not None else "").strip().casefold() in {"1", "true", "on", "si", "sí"}
 
 
+def _source_terminal(value: Any) -> str:
+    """De qué terminal sale el historial real: MT5, o la MT4 de una cartera manual."""
+    terminal = str(value or "mt5").strip().lower()
+    if terminal not in {"mt5", "mt4"}:
+        raise ValueError("source_terminal debe ser mt5 o mt4")
+    return terminal
+
+
 def normalize_request(payload: dict[str, Any]) -> dict[str, Any]:
     value = dict(payload or {})
     audit_key = str(value.get("audit_key") or value.get("portfolio_id") or "").strip()
@@ -204,6 +212,7 @@ def normalize_request(payload: dict[str, Any]) -> dict[str, Any]:
         "source_login": str(value.get("source_login") or "").strip(),
         "source_server": str(value.get("source_server") or "").strip(),
         "source_password": str(value.get("source_password") or ""),
+        "source_terminal": _source_terminal(value.get("source_terminal")),
         "tester_login": str(value.get("tester_login") or "").strip(),
         "tester_server": str(value.get("tester_server") or "").strip(),
         "tester_password": str(value.get("tester_password") or ""),

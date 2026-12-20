@@ -440,3 +440,35 @@ paréntesis del ping, y `_server_name` le quita esa cola. Dos avisos:
   mira un solo fichero y por eso no veía ni un servidor: el aviso de
   `describe()` perdía su mejor pista. `terminal_log_files` acepta ya sólo los
   diarios `YYYYMMDD.log`.
+
+## Cuenta real MT4 en una cartera manual (2026-12-20)
+
+Una cartera manual puede auditarse contra un EA que corre en una MT4: el gecko
+de `axi_select_1`, cartera manual de RoboForex, opera en una MT4 de RoboForex.
+El uso lo declara con `source_terminal=mt4` (por defecto `mt5`), y la pantalla
+del manager sólo ofrece el selector a las carteras manuales. **El tester no
+cambia**: sigue ejecutando los sets en las MT5 del agente con la cuenta de
+pruebas, y se restauran como siempre.
+
+`live_audit._extract_real_account` despacha a
+`live_audit_mt4_source.extract_real_mt4`, que:
+
+- rechaza el uso si el portafolio no es manual (`metrics.inputs.manual_portfolio`);
+- abre el primer `[MT4Terminal.N]` activo del broker con la cuenta del uso
+  (`live_account_mt4.export_mt4_account_history`, compartido con el sondeo),
+  exporta el Statement nativo a `reports/real_account_mt4_report.html` y
+  cierra la terminal; no entra en `real_account_terminals`;
+- lee ese HTML con `portfolio_manager/mt4_account_history.py`, copia idéntica
+  de la del manager: comentario del EA en el `title` del ticket sin el sufijo
+  `[sl]`/`[tp]`, símbolo con la raíz en mayúsculas y el `point` de cada
+  símbolo sacado de los decimales con que MT4 escribe el precio, porque MT4 no
+  tiene API a la que preguntárselo.
+
+El payload marca `real_trades_source=native_terminal_report` y
+`source_terminal=mt4`, así que el manager vuelve a leer las reales de ese mismo
+HTML al reanalizar. El agente publica `capabilities.live_audit_mt4_source`, y
+el manager no lanza a mano un uso MT4 contra un agente que no la anuncie.
+
+Con el mismo cambio se portó del manager `LAST_DAY_MARGINS` a
+`mt4_native_history_report.py`: el «To» del Custom Period de MT4 deja fuera su
+propio día, y sin el margen la auditoría perdía los cierres del último día.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import os
 import signal
 import subprocess
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .common import load_json, save_json, utc_now
+from .live_audit_mt4_source import extract_real_mt4
 from .live_audit_helpers import (  # noqa: F401  fachada del modulo
     PROGRESS,
     RUNNING_STATUSES,
@@ -50,6 +52,12 @@ def _native_history_note(detail: dict[str, Any]) -> str:
         return f" El informe nativo no se pudo leer: {detail['native_history_error']}"
     if detail.get("real_trades_source") != "native_terminal_report":
         return ""
+    if detail.get("source_terminal") == "mt4":
+        return (
+            " Cuenta MT4: las operaciones reales salen de su Statement nativo, "
+            f"{detail.get('native_closed_positions', 0)} cierres y "
+            f"{detail.get('native_open_positions_at_period_end', 0)} posición(es) abierta(s)."
+        )
     return (
         " MT5 no devolvió ningún deal, así que las operaciones reales salen del "
         f"informe nativo del terminal: {detail.get('native_closed_positions', 0)} "
@@ -312,7 +320,8 @@ class LiveAuditController(
         """Deja constancia de la cuenta, el historial y el HTML nativo capturados."""
         self._update(
             audit_key, "extracting", "Historial de la cuenta real sincronizado.",
-            f"Cuenta MT5 verificada: login {account.get('login')}, servidor {account.get('server')}, "
+            f"Cuenta {str(account.get('terminal') or 'mt5').upper()} verificada: "
+            f"login {account.get('login')}, servidor {account.get('server')}, "
             f"terminal {account.get('terminal_profile')}; "
             f"{real_history_detail.get('period_raw_deals', 0)} deals brutos, "
             f"{real_history_detail.get('closing_deals', 0)} cierres y "
@@ -336,16 +345,27 @@ class LiveAuditController(
         list[dict[str, Any]], dict[str, Any], dict[str, Any], dict[str, Any],
         dict[str, Any], list[dict[str, Any]],
     ]:
-        """Trae de MT5 el historial real del periodo junto con su HTML nativo."""
+        """Trae el historial real del periodo junto con su HTML nativo.
+
+        De MT5, salvo que el uso de una cartera manual declare
+        `source_terminal=mt4`: entonces sale de la terminal MT4 del agente
+        (`live_audit_mt4_source`). El tester no cambia en ningún caso.
+        """
         audit_key = request["audit_key"]
+        terminal = "mt4" if request.get("source_terminal") == "mt4" else "mt5"
         reports_dir = self.runtime_dir / f"audit_{audit_key}" / audit_id / "reports"
-        native_report_path = reports_dir / "real_account_mt5_report.html"
-        real_trades, symbol_points, account = self._extract_real(
+        native_report_path = reports_dir / f"real_account_{terminal}_report.html"
+        extract = (
+            functools.partial(extract_real_mt4, self) if terminal == "mt4" else self._extract_real
+        )
+        real_trades, symbol_points, account = extract(
             request, period_start, period_end, native_report_path,
         )
         real_account_report = dict(account.pop("native_report", {}) or {})
         if not real_account_report.get("native_terminal_report"):
-            raise RuntimeError("MT5 no entregó el HTML nativo del historial de la cuenta real")
+            raise RuntimeError(
+                f"{terminal.upper()} no entregó el HTML nativo del historial de la cuenta real"
+            )
         real_history_detail = dict(account.pop("history_detail", {}) or {})
         open_positions = list(real_history_detail.pop("open_positions_at_period_end", []) or [])
         real_history_detail["open_positions_at_period_end"] = [

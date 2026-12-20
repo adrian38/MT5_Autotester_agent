@@ -117,18 +117,17 @@ def _summary(report_path: Path) -> tuple[str, float, float]:
     return currency, balance, equity or balance
 
 
-def read_mt4_account(
-    controller: Any, account: dict[str, str], snapshot_id: str,
+def export_mt4_account_history(
+    controller: Any, account: dict[str, str], destination: Path,
     start: datetime, end: datetime,
-) -> dict[str, Any]:
-    """Inicializa MT4, exporta la cuenta y cierra su terminal al terminar."""
+) -> tuple[dict[str, Any], str]:
+    """Inicializa MT4 con la cuenta, exporta su Account History y la cierra.
+
+    Lo usan el sondeo de cuentas y la auditoría de una cartera manual cuya
+    cuenta real es MT4. Devuelve los metadatos del HTML y el perfil usado.
+    """
     section, profile = _profiles(controller)[0]
     terminal_path = Path(str(profile.get("mt4_path") or ""))
-    from .live_account_snapshot import report_filename
-
-    destination = controller._snapshot_reports_dir(snapshot_id) / report_filename(
-        account["account_key"]
-    )
     destination.parent.mkdir(parents=True, exist_ok=True)
     launched: set[int] = set()
     with tempfile.TemporaryDirectory(prefix="mt4-snapshot-", dir=controller.runtime_dir) as folder:
@@ -143,10 +142,24 @@ def read_mt4_account(
         finally:
             if launched:
                 controller._close_terminal_pids_gracefully(launched)
+    return report, str(profile.get("name") or section)
+
+
+def read_mt4_account(
+    controller: Any, account: dict[str, str], snapshot_id: str,
+    start: datetime, end: datetime,
+) -> dict[str, Any]:
+    """Inicializa MT4, exporta la cuenta y cierra su terminal al terminar."""
+    from .live_account_snapshot import report_filename
+
+    destination = controller._snapshot_reports_dir(snapshot_id) / report_filename(
+        account["account_key"]
+    )
+    report, profile_name = export_mt4_account_history(controller, account, destination, start, end)
     currency, balance, equity = _summary(destination)
     return {
         "login": account["login"], "server": account["server"],
         "currency": currency, "balance": balance, "equity": equity,
-        "terminal_profile": str(profile.get("name") or section),
+        "terminal_profile": profile_name,
         "terminal": "mt4", "report": report, "status": "completed", "error": None,
     }

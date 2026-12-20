@@ -117,6 +117,7 @@ TEST_GROUPS: dict[str, tuple[str, ...]] = {
         "manager_node.test_live_audit_exclusions",
         "manager_node.test_live_account_history_grace",
         "manager_node.test_live_account_mt4",
+        "manager_node.test_live_audit_mt4_source",
         "manager_node.test_live_audit_login_retry",
         "manager_node.test_live_audit_report_upload",
         "manager_node.test_live_audit_set_names",
