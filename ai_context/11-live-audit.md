@@ -475,6 +475,12 @@ lista. Allí se juntan y se impide que una real cruce de cuenta al emparejar
 `capabilities.live_audit_mt4_strategies`, y el manager no lanza a mano un uso
 con estrategias MT4 contra un agente que no la anuncie.
 
+Un periodo sin operaciones en la MT4 no es una avería: con la tabla vacía
+MT4 ignora «Guardar como informe» sin abrir diálogo, y la auditoría fallaba
+con «MT4 no abrió Guardar como». `_require_operations` cuenta las filas de la
+lista tras poner el periodo; con sólo la del resumen lanza `EmptyMt4History`,
+y `extract_mt4_strategies` publica cero reales con `native_report.empty_period`.
+
 Con el mismo cambio se portó del manager `LAST_DAY_MARGINS` a
 `mt4_native_history_report.py`: el «To» del Custom Period de MT4 deja fuera su
 propio día, y sin el margen la auditoría perdía los cierres del último día.

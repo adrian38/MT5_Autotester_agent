@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from manager_node_runtime import live_audit, live_audit_mt4_source
+from manager_node_runtime import live_audit, live_audit_mt4_source, mt4_native_history_report
 from manager_node_runtime.live_audit_helpers import normalize_request
 from portfolio_manager.mt4_account_history import is_mt4_statement, read_native_mt4_history
 
@@ -153,6 +153,19 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(source["symbol_points"]["USDJPY"], .001)
         self.assertEqual(source["native_report"]["capture_terminal_profile"], "MT4 1")
         self.assertNotIn("gecko-secret", repr(source))
+
+    def test_a_period_without_mt4_operations_is_zero_reals_not_a_failure(self) -> None:
+        controller = self._controller(True)
+        empty = mt4_native_history_report.EmptyMt4History("sin operaciones")
+        with mock.patch.object(
+            live_audit_mt4_source, "export_mt4_account_history", side_effect=empty,
+        ):
+            source = live_audit_mt4_source.extract_mt4_strategies(
+                controller, {**request(), **MT4_USE}, Path("unused"), *PERIOD,
+            )
+        self.assertEqual((source["real_trades"], source["open_positions_at_period_end"]), ([], []))
+        self.assertTrue(source["native_report"]["empty_period"])
+        self.assertIn("sin operaciones", controller._update.call_args.args[3])
 
     def test_only_a_manual_portfolio_may_read_from_mt4(self) -> None:
         with mock.patch.object(live_audit_mt4_source, "export_mt4_account_history") as export:
