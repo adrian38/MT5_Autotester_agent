@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ubs.account import default_symbol_map_for_broker
+
 from . import guided_batches
 from .common import safe_int
 from .node_settings import (
@@ -381,6 +383,22 @@ def _add_symbol_universe_option(args: list[str], project: Path, broker: str) -> 
     path = broker_universe_path(project, broker)
     if path.is_file():
         args.extend(["--symbol-universe", str(path)])
+
+
+def _add_runner_symbol_options(args: list[str], cfg, broker: str) -> None:
+    """Mapa y sufijos para quien llama a `run_tests.py` directamente.
+
+    `ubs_agent.py` cae al mapa por defecto del broker cuando el nodo no le
+    manda ninguno (`ubs/agent/cli.py`); `run_tests.py` no, asi que sin esto un
+    set escrito con el nombre de otro broker solo recibia el sufijo: en AXI,
+    con el mapa deshabilitado, `USTEC` salia `USTEC.sa` y `XTIUSD` salia
+    `XTIUSD.sa` en vez de `USTECH.sa` y `USOIL.sa`, y la comprobacion manual
+    del 2026-12-21 los omitio por no estar en el universo. Un mapa configurado
+    y habilitado sigue mandando.
+    """
+    _add_symbol_options(args, cfg, broker)
+    if "--symbol-map" not in args:
+        _add(args, "--symbol-map", default_symbol_map_for_broker(broker))
 
 
 def build_pipeline_stage_command(

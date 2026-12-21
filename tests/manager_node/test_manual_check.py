@@ -8,7 +8,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from backtest.symbols import apply_symbol_suffix, load_symbol_suffix_universe
+from backtest.symbols import (
+    apply_symbol_map,
+    apply_symbol_suffix,
+    load_symbol_suffix_universe,
+    parse_symbol_map,
+)
 from manager_node_runtime.manual_check import (
     DEFAULT_RETRIES,
     MODEL_STAGES,
@@ -162,6 +167,44 @@ class ManualCheckTests(unittest.TestCase):
         self.assertEqual(command[command.index("--symbol-universe") + 1], str(assets))
         universe = load_symbol_suffix_universe(assets, ".r", "ft.r", "+")
         self.assertEqual(apply_symbol_suffix("XAUUSD", ".r", "ft.r", "+", universe), "XAUUSD+")
+
+    def test_the_check_maps_other_broker_names_like_the_generation_does(self) -> None:
+        # Comprobacion del 2026-12-21 en AXI: con el mapa deshabilitado el
+        # runner solo recibia el sufijo y pedia `USTEC.sa` y `XTIUSD.sa`, que
+        # el servidor no ofrece; la generacion los resolvia porque `ubs_agent`
+        # cae al mapa por defecto del broker.
+        assets = self.project / "assets" / "axi_assets.ini"
+        assets.parent.mkdir()
+        assets.write_text(
+            "[Indices]\nsymbols=NAS100.fs,USTECH.sa\n\n[Energies]\nsymbols=USOIL.sa,WTI.fs\n",
+            encoding="utf-8",
+        )
+        self.config["broker"] = "AXI"
+        self.cfg.read_dict({"General": {
+            "symbol_map_enabled": "0", "symbol_suffix_enabled": "1", "symbol_suffix": ".sa",
+        }})
+        request = prepare_manual_check(self.config, self.runtime, self.payload())
+
+        command, _ = build_manual_check_command(self.config, self.cfg, request, "ohlc")
+
+        symbol_map = parse_symbol_map(command[command.index("--symbol-map") + 1])
+        universe = load_symbol_suffix_universe(assets, ".sa", "", "")
+        resolved = {
+            name: apply_symbol_suffix(apply_symbol_map(name, symbol_map), ".sa", "", "", universe)
+            for name in ("USTEC", "XTIUSD")
+        }
+        self.assertEqual(resolved, {"USTEC": "USTECH.sa", "XTIUSD": "USOIL.sa"})
+
+    def test_a_configured_symbol_map_still_wins_over_the_default(self) -> None:
+        self.cfg.read_dict({"General": {
+            "symbol_map_enabled": "1", "symbol_map_ictrading": "USTEC=NAS100",
+        }})
+        request = prepare_manual_check(self.config, self.runtime, self.payload())
+
+        command, _ = build_manual_check_command(self.config, self.cfg, request, "ohlc")
+
+        self.assertEqual(command.count("--symbol-map"), 1)
+        self.assertEqual(command[command.index("--symbol-map") + 1], "USTEC=NAS100")
 
     def test_the_check_omits_the_universe_when_there_are_no_suffixes(self) -> None:
         # Sin sufijos que resolver, mandarlo solo añadiria el filtro por

@@ -33,7 +33,7 @@ from backtest.portfolio_experts import (
 )
 
 from .manual_portfolio import normalize_manual_set, pool_report_names, report_stem
-from .node_commands import _add_symbol_options, _add_symbol_universe_option
+from .node_commands import _add_runner_symbol_options, _add_symbol_universe_option
 from .common import safe_int
 
 
@@ -273,7 +273,7 @@ def build_history_command(
         "--from-date", normalized["from_date"], "--to-date", normalized["to_date"],
     ]
     broker = str(config.get("broker") or cfg.get("General", "ubs_broker", fallback="ROBOFOREX")).upper()
-    _add_symbol_options(command, cfg, broker)
+    _add_runner_symbol_options(command, cfg, broker)
     _add_symbol_universe_option(command, project, broker)
     _repair_manual_lots(memory_path, portfolio_id, paths)
     # La copia se hace despues de normalizar: el backtest tiene que ver el
