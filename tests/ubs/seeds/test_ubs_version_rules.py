@@ -175,14 +175,17 @@ class UBSVersionRulesTests(unittest.TestCase):
             source = source_dir / "new_family" / "XAUUSD_H1.set"
             source.parent.mkdir()
             source.write_text("Run_Strategy=1\nExit_stop=20\n", encoding="utf-8")
+            before = existing.stat().st_mtime_ns
 
             outcome = UBSSeedsImportMixin._import_one_ubs_seed(
                 index, source, source_dir, output_dir, [], [],
             )
 
             files = [path for path in output_dir.rglob("*.set") if path.is_file()]
-            self.assertEqual(outcome, "replaced")
+            # Same V6 identity and same parameters: nothing to rewrite.
+            self.assertEqual(outcome, "unchanged")
             self.assertEqual(files, [existing])
+            self.assertEqual(existing.stat().st_mtime_ns, before)
             self.assertEqual(len(index), 1)
 
 

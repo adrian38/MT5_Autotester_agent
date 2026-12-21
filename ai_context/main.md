@@ -1058,10 +1058,25 @@ stale/missing reports, robustness bonuses, JSON metrics, and current weights.
     in-memory fingerprints of existing destination seeds use the same V6 view,
     so keys from later EA builds cannot alter import identity. Existing files
     are not rewritten by this comparison alone. When an incoming seed matches
-    an existing destination or fingerprint, however, the incoming normalized
-    file replaces the previous one at the existing path; `_2`/`_3` copies are
-    not created, and normal mtime/size freshness makes changed seeds evaluable
-    again.
+    an existing destination or fingerprint, the incoming normalized file
+    replaces the previous one at the existing path **only if its effective
+    parameters differ** (same range-stripped view as dedup); identical seeds
+    are left untouched (`unchanged`), because rewriting changes the mtime and
+    the agent would re-run a backtest whose input did not change. `_2`/`_3`
+    copies are not created, and normal mtime/size freshness makes changed
+    seeds evaluable again.
+  - Every rewritten seed is logged in the memory table `seed_import_changes`
+    (`ubs/seed_import_changes.py`) with the original and new value of each
+    differing key, compared against the state **before the batch** (several
+    batch files hitting one destination count once, by their final result).
+    A rewritten seed **keeps its evaluation** (it does not go back to
+    `pending`): the import makes `seed_scores` adopt the new file's mtime/size
+    (`hold_rewritten_evaluations`), so the agent does not re-run it on its own.
+    The Seeds table flags it in the **REESCRITA** column (`si (N)` until
+    decided); right-click → «Ver cambios de importación»
+    (`ui/ubs_seeds_changes.py`) opens the diff with two decisions: «Mantener
+    evaluación» (only marks it reviewed) or «Reevaluar seed» (status back to
+    `pending`, Final Tick rows dropped, run by the next «Evaluar semillas»).
   - OneChart/main-EA aggregate settings (`UseAutoLoader=true`, including
     `ubs_onechart_live_MainEA_Settings.set`) are listed as not imported and
     never enter the seed pool. Files whose own name contains the exact

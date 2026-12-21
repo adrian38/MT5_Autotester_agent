@@ -21,17 +21,17 @@ class UBSSeedsImportMixin:
     @staticmethod
     def _import_one_ubs_seed(
         index, source, source_dir, output_dir, without_symbol, errors, skipped_general=None,
+        originals=None,
     ) -> str:
-        """Copia una semilla V6 nueva o sustituye su version anterior."""
+        """Normaliza una semilla V6 y la copia o sustituye su version anterior."""
         from run_tests import infer_period_from_set, infer_symbol_from_set
-        from ubs.seed_dedup import SeedFingerprint, parse_set_params
+        from ubs.seed_dedup import parse_set_params
         from ubs.seed_metadata import is_general_ubs_set
         from ubs.set_rules import normalize_generated_set_text
-        from ubs.set_utils import read_set_with_encoding, write_set_text
+        from ubs.set_utils import read_set_with_encoding
         from ubs.strategies import VALID_RUN_STRATEGIES
         from ubs.v6_parameters import UBS_VERSION
         from ubs.version_rules import filter_set_parameters_for_version
-        from ubs.prepare_sets import seed_target
 
         try:
             text, encoding = read_set_with_encoding(source)
@@ -55,27 +55,53 @@ class UBSSeedsImportMixin:
                 # Seeds la marca `invalid_seed` y no se evalua.
                 without_symbol.append(source.name)
 
-            relative = source.relative_to(source_dir)
-            target = seed_target(output_dir, relative, symbol, period)
-            fingerprint = SeedFingerprint.from_text(source, normalized, symbol, period)
-            match = index.find_duplicate(fingerprint)
-            replacement = target if target.exists() else (match[0].path if match else None)
-            if replacement is not None:
-                write_set_text(replacement, normalized, encoding)
-                index.remove_path(replacement)
-                index.add(SeedFingerprint.from_text(replacement, normalized, symbol, period))
-                return "replaced"
-
-            write_set_text(target, normalized, encoding)
-            # Reindexar con la ruta final para que el resto del lote
-            # compare tambien contra lo recien copiado.
-            index.add(
-                SeedFingerprint.from_text(target, normalized, symbol, period)
+            return UBSSeedsImportMixin._write_ubs_seed(
+                index, source, source_dir, output_dir, normalized, encoding,
+                symbol, period, originals,
             )
-            return "copied"
         except Exception as exc:
             errors.append(f"{source.name}: {exc}")
         return ""
+
+    @staticmethod
+    def _write_ubs_seed(
+        index, source, source_dir, output_dir, normalized, encoding, symbol, period, originals,
+    ) -> str:
+        """Escribe la seed normalizada en su destino; `copied`/`replaced`/`unchanged`.
+
+        Si ya existe con los mismos parametros no se reescribe: tocar el
+        fichero cambia su mtime y el agente la volveria a evaluar sin motivo.
+        `originals` recoge, por ruta destino, los parametros de antes del lote
+        para poder listar despues que campos cambiaron.
+        """
+        from ubs.prepare_sets import seed_target
+        from ubs.seed_dedup import SeedFingerprint
+        from ubs.seed_import_changes import set_param_values
+        from ubs.set_utils import read_set_with_encoding, write_set_text
+
+        target = seed_target(output_dir, source.relative_to(source_dir), symbol, period)
+        match = index.find_duplicate(SeedFingerprint.from_text(source, normalized, symbol, period))
+        replacement = target if target.exists() else (match[0].path if match else None)
+        if replacement is not None:
+            current_text, _current_encoding = read_set_with_encoding(replacement)
+            current_params = set_param_values(current_text)
+            if current_params == set_param_values(normalized):
+                return "unchanged"
+            if originals is not None:
+                entry = originals.setdefault(str(replacement), {"old": current_params})
+                entry["source"] = str(source)
+            write_set_text(replacement, normalized, encoding)
+            index.remove_path(replacement)
+            index.add(SeedFingerprint.from_text(replacement, normalized, symbol, period))
+            return "replaced"
+
+        if originals is not None:
+            originals[str(target)] = {"old": None, "source": str(source)}
+        write_set_text(target, normalized, encoding)
+        # Reindexar con la ruta final para que el resto del lote
+        # compare tambien contra lo recien copiado.
+        index.add(SeedFingerprint.from_text(target, normalized, symbol, period))
+        return "copied"
 
     @staticmethod
     def _run_ubs_seed_import(q, set_files, source_dir: Path, output_dir: Path) -> None:
@@ -89,8 +115,8 @@ class UBSSeedsImportMixin:
 
         index = SeedDuplicateIndex()
         total = len(set_files)
-        copied = 0
-        replaced = 0
+        counts = {"copied": 0, "replaced": 0, "unchanged": 0}
+        originals: dict[str, dict] = {}
         without_symbol: list[str] = []
         skipped_general: list[str] = []
         errors: list[str] = []
@@ -122,30 +148,100 @@ class UBSSeedsImportMixin:
             q.put(("progress", idx, total, source.name))
             outcome = UBSSeedsImportMixin._import_one_ubs_seed(
                 index, source, source_dir, output_dir, without_symbol, errors,
-                skipped_general,
+                skipped_general, originals,
             )
-            if outcome == "copied":
-                copied += 1
-            elif outcome == "replaced":
-                replaced += 1
-        q.put(("done", copied, replaced, without_symbol, skipped_general, errors))
+            if outcome in counts:
+                counts[outcome] += 1
+        changes = UBSSeedsImportMixin._ubs_seed_import_changes(originals, errors)
+        q.put(("done", counts, changes, without_symbol, skipped_general, errors))
+
+    @staticmethod
+    def _ubs_seed_import_changes(originals: dict[str, dict], errors: list[str]) -> list[dict]:
+        """Seeds previas que acabaron el lote con parametros distintos.
+
+        Se compara el estado final con el de antes del lote: si varias seeds
+        del lote pisan el mismo destino solo cuenta el resultado final.
+        """
+        from ubs.seed_import_changes import param_changes, set_param_values
+        from ubs.set_utils import read_set_with_encoding
+
+        changes: list[dict] = []
+        for seed_path, entry in sorted(originals.items()):
+            if entry.get("old") is None:
+                continue
+            try:
+                text, _encoding = read_set_with_encoding(Path(seed_path))
+            except OSError as exc:
+                errors.append(f"[comparando] {Path(seed_path).name}: {exc}")
+                continue
+            diff = param_changes(entry["old"], set_param_values(text))
+            if diff:
+                changes.append({
+                    "seed_path": seed_path,
+                    "source_path": entry.get("source", ""),
+                    "changes": diff,
+                })
+        return changes
+
+    def _store_ubs_seed_import_changes(self, changes: list[dict]) -> str:
+        """Guarda las reescrituras en la memoria; devuelve el error si falla."""
+        import sqlite3
+        from datetime import datetime
+
+        from ubs.db import connect_memory
+        from ubs.path_utils import resolve_workspace_path
+        from ubs.seed_import_changes import hold_rewritten_evaluations, record_import_changes
+
+        if not changes:
+            return ""
+        try:
+            memory_path = self._ubs_memory_path()
+            memory_path.parent.mkdir(parents=True, exist_ok=True)
+            conn = connect_memory(memory_path)
+            try:
+                record_import_changes(
+                    conn, changes, datetime.now().isoformat(timespec="seconds"),
+                )
+                hold_rewritten_evaluations(conn, changes, resolve_workspace_path)
+                conn.commit()
+            finally:
+                conn.close()
+        except (sqlite3.Error, OSError) as exc:
+            return str(exc)
+        return ""
 
     def _report_ubs_seed_import(
         self,
         output_dir: Path,
-        copied: int,
-        replaced: int,
+        counts: dict[str, int],
+        changes: list[dict],
         without_symbol: list[str],
         skipped_general: list[str],
         errors: list[str],
     ) -> None:
         """Resumen de la importacion y refresco del panel."""
+        store_error = self._store_ubs_seed_import_changes(changes)
         summary = (
             f"Importación completada\n\n"
-            f"  Seeds nuevas:       {copied}\n"
-            f"  Seeds sustituidas:  {replaced}\n"
+            f"  Seeds nuevas:                    {counts.get('copied', 0)}\n"
+            f"  Seeds reescritas con cambios:    {len(changes)}\n"
+            f"  Seeds idénticas (no se tocan):   {counts.get('unchanged', 0)}\n"
             f"  Destino: {output_dir}"
         )
+        internal = counts.get("replaced", 0) - len(changes)
+        if internal > 0:
+            summary += (
+                f"\n\n  {internal} sobrescritura(s) entre sets del mismo lote con la misma\n"
+                f"  identidad V6: se conserva el último procesado."
+            )
+        if changes:
+            summary += (
+                f"\n\n  Las reescritas conservan su evaluación y aparecen con «si» en la\n"
+                f"  columna REESCRITA. Clic derecho → «Ver cambios de importación»\n"
+                f"  para ver los campos originales y nuevos y decidir si se reevalúan."
+            )
+        if store_error:
+            summary += f"\n\n  ⚠ No se pudo guardar el detalle de cambios: {store_error}"
         if skipped_general:
             shown = "\n    ".join(skipped_general[:10])
             summary += (
@@ -194,7 +290,8 @@ class UBSSeedsImportMixin:
             f"Destino: {output_dir}\n\n"
             "Se eliminarán las keys ajenas al contrato UBS V6, se normalizará\n"
             "el lotaje (lote fijo 0.01) y cada seed nueva sustituirá la versión\n"
-            "anterior si coincide su destino o su identidad V6. No se crearán\n"
+            "anterior si coincide su destino o su identidad V6 y sus parámetros\n"
+            "cambian; las idénticas no se reescriben. No se crearán\n"
             "copias con sufijos _2, _3, etc. Los sets generales OneChart y las\n"
             "plantillas de optimización se listarán, pero no se importarán.\n\n"
             "¿Continuar?",

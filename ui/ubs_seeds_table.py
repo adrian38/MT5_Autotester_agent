@@ -10,6 +10,7 @@ from tkinter import messagebox
 from ubs.db import connect_memory
 from ubs.manual_status import mark_seed_scores
 from ubs.path_utils import resolve_workspace_path, workspace_path_exists
+from ubs.seed_import_changes import REVIEW_PENDING, load_import_changes, rewritten_label
 from ubs.seed_metadata import seed_trace_from_file, seed_trace_from_path
 
 
@@ -26,6 +27,7 @@ class UBSSeedsTableMixin:
         score_rows: dict[str, sqlite3.Row] = {}
         overrides: dict[str, tuple[str, str]] = {}
         inactive_rows: list[sqlite3.Row] = []
+        self.ubs_seed_import_changes = {}
         memory_path = self._ubs_memory_path()
         if not memory_path.exists():
             return score_rows, overrides, inactive_rows
@@ -49,6 +51,10 @@ class UBSSeedsTableMixin:
                     str(row["symbol"] or "").strip().upper(),
                     str(row["period"] or "").strip().upper(),
                 )
+            self.ubs_seed_import_changes = {
+                str(resolve_workspace_path(seed_path)): record
+                for seed_path, record in load_import_changes(conn).items()
+            }
             conn.close()
         except sqlite3.Error as exc:
             self.ubs_seed_detail.set(f"Error SQLite semillas: {exc}")
@@ -79,6 +85,7 @@ class UBSSeedsTableMixin:
                     trace.family,
                     self._format_ubs_number(row["score"]),
                     "",
+                    "",
                     "si" if override_symbol or override_period else "no",
                     reason,
                     Path(path_text).name,
@@ -105,6 +112,10 @@ class UBSSeedsTableMixin:
         if row and row["accepted"] is not None:
             accepted = "si" if int(row["accepted"]) else "no"
         reason = self._ubs_seed_reason(row, display_status)
+        change = self.ubs_seed_import_changes.get(path_text)
+        tags = [self._ubs_result_tag(display_status)]
+        if change and change.get("review_status") == REVIEW_PENDING:
+            tags.append("rewritten")
         item = tree.insert(
             "",
             "end",
@@ -118,11 +129,12 @@ class UBSSeedsTableMixin:
                 trace.family,
                 self._format_ubs_number(row["score"] if row else None),
                 accepted,
+                rewritten_label(change),
                 "si" if override_symbol or override_period else "no",
                 reason,
                 path.name,
             ),
-            tags=(self._ubs_result_tag(display_status),),
+            tags=tuple(tags),
         )
         self.ubs_seed_paths[item] = {"seed_path": stored_path_text, "active": "1", "status": display_status, "has_row": "1" if row else "0"}
         return item

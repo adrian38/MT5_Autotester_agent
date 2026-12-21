@@ -155,7 +155,7 @@ class UBSSeedsViewMixin:
         table_frame.rowconfigure(0, weight=1)
         columns = (
             "mark", "status", "symbol", "period", "client", "strategy", "family",
-            "score", "accepted", "override", "reason", "seed",
+            "score", "accepted", "rewritten", "override", "reason", "seed",
         )
         self.ubs_seeds_tree = ttk.Treeview(
             table_frame,
@@ -174,6 +174,7 @@ class UBSSeedsViewMixin:
             "family": "FAMILIA",
             "score": "SCORE",
             "accepted": "OK",
+            "rewritten": "REESCRITA",
             "override": "OVERRIDE",
             "reason": "MOTIVO",
             "seed": "SEED",
@@ -181,7 +182,7 @@ class UBSSeedsViewMixin:
         widths = {
             "mark": 48, "status": 125, "symbol": 90, "period": 60,
             "client": 130, "strategy": 170, "family": 190, "score": 90,
-            "accepted": 70, "override": 90, "reason": 220, "seed": 420,
+            "accepted": 70, "rewritten": 110, "override": 90, "reason": 220, "seed": 420,
         }
         for column in columns:
             self.ubs_seeds_tree.heading(column, text=headings[column])
@@ -191,8 +192,10 @@ class UBSSeedsViewMixin:
         self.ubs_seeds_tree.tag_configure("accepted", foreground=self.colors["accent_soft_text"])
         self.ubs_seeds_tree.tag_configure("rejected", foreground=self.colors["danger"])
         self.ubs_seeds_tree.tag_configure("pending", foreground=self.colors["muted"])
+        self.ubs_seeds_tree.tag_configure("rewritten", background=self.colors["panel_alt"])
         self.ubs_seeds_tree.bind("<<TreeviewSelect>>", lambda _event: self._on_ubs_seed_select())
         self.ubs_seeds_tree.bind("<Button-1>", self._on_ubs_seed_tree_click)
+        self.ubs_seeds_tree.bind("<Button-3>", self._on_ubs_seed_tree_right_click)
         self.ubs_seeds_tree.bind("<Double-1>", lambda _event: self._open_selected_ubs_seed_report())
 
     def _build_ubs_seeds_editor(self, card):

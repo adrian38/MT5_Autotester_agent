@@ -48,6 +48,7 @@ TEST_GROUPS: dict[str, tuple[str, ...]] = {
         "ubs.agent.test_ubs_agent_variants",
         "ubs.agent.test_ubs_run_config",
         "ubs.seeds.test_ubs_seed_dedup",
+        "ubs.seeds.test_ubs_seed_import_changes",
         "ubs.seeds.test_ubs_seed_metadata",
         "ubs.seeds.test_ubs_v6_parameters",
         "ubs.seeds.test_ubs_version_rules",

@@ -18,6 +18,7 @@ if getattr(sys, "frozen", False):
     BASE_DIR = Path(sys.executable).resolve().parent
 
 
+from ui.ubs_seeds_changes import UBSSeedsChangesMixin
 from ui.ubs_seeds_cleanup import UBSSeedsCleanupMixin
 from ui.ubs_seeds_duplicates import UBSSeedsDuplicatesMixin
 from ui.ubs_seeds_eval import UBSSeedsEvalMixin
@@ -50,6 +51,7 @@ class UBSSeedsLogicMixin(
     UBSSeedsImportMixin,
     UBSSeedsDuplicatesMixin,
     UBSSeedsCleanupMixin,
+    UBSSeedsChangesMixin,
 ):
     def _ubs_apply_weights(self) -> None:
         """Check all seeds are evaluated, then unlock and show weights."""
