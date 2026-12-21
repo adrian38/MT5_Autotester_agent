@@ -1072,6 +1072,10 @@ stale/missing reports, robustness bonuses, JSON metrics, and current weights.
     A rewritten seed **keeps its evaluation** (it does not go back to
     `pending`): the import makes `seed_scores` adopt the new file's mtime/size
     (`hold_rewritten_evaluations`), so the agent does not re-run it on its own.
+    Any change to `seed_scores.seed_mtime/seed_size` must go through
+    `adopt_seed_stat`: `seed_final_tick` and `seed_final_tick_6m` join the seed
+    on `seed_id + seed_mtime + seed_size`, and moving only `seed_scores`
+    orphans every Final Tick verdict (the panel shows all seeds `pendiente`).
     The Seeds table flags it in the **REESCRITA** column (`si (N)` until
     decided); right-click → «Ver cambios de importación»
     (`ui/ubs_seeds_changes.py`) opens the diff with two decisions: «Mantener

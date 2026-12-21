@@ -132,11 +132,17 @@ class ChangeStoreTests(unittest.TestCase):
             )
             """
         )
-        self.conn.execute("create table seed_final_tick (seed_id integer)")
+        for table in ("seed_final_tick", "seed_final_tick_6m"):
+            self.conn.execute(
+                f"create table {table} (seed_id integer, seed_mtime real, seed_size integer, status text)"
+            )
         self.conn.execute(
             "insert into seed_scores values (1, 'a.set', 1.0, 10, 'accepted', 150.0, 1, '{}', 'r.htm', 'x')"
         )
-        self.conn.execute("insert into seed_final_tick values (1)")
+        self.conn.execute("insert into seed_final_tick values (1, 1.0, 10, 'accepted')")
+        self.conn.execute("insert into seed_final_tick_6m values (1, 1.0, 10, 'accepted')")
+        # Fila de una version anterior del .set: no debe resucitar.
+        self.conn.execute("insert into seed_final_tick_6m values (1, 0.5, 9, 'rejected')")
         record_import_changes(
             self.conn,
             [{"seed_path": "a.set", "source_path": "src/a.set",
@@ -146,6 +152,18 @@ class ChangeStoreTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.conn.close()
+
+    def _final_tick_matching_seed(self) -> list[tuple[str, str]]:
+        """Filas Final Tick que el JOIN de la UI sigue emparejando con la seed."""
+        found = []
+        for table in ("seed_final_tick", "seed_final_tick_6m"):
+            found.extend(
+                (table, status) for (status,) in self.conn.execute(
+                    f"select ft.status from {table} ft join seed_scores ss on ss.id=ft.seed_id"
+                    " and ss.seed_mtime=ft.seed_mtime and ss.seed_size=ft.seed_size"
+                )
+            )
+        return found
 
     def test_recorded_change_loads_as_pending_review(self) -> None:
         record = load_import_changes(self.conn)["a.set"]
@@ -165,6 +183,7 @@ class ChangeStoreTests(unittest.TestCase):
             "select seed_mtime, seed_size, status, score from seed_scores"
         ).fetchone()
         self.assertEqual(row, (99.5, 321, "accepted", 150.0))
+        self.assertEqual(self._final_tick_matching_seed(), [("seed_final_tick", "accepted"), ("seed_final_tick_6m", "accepted")])
         self.assertEqual(load_import_changes(self.conn)["a.set"]["review_status"], REVIEW_KEPT)
 
     def test_requeue_resets_score_and_final_tick(self) -> None:
@@ -192,6 +211,7 @@ class ChangeStoreTests(unittest.TestCase):
         ).fetchone()
         self.assertEqual(held, 1)
         self.assertEqual(row, (77.0, 55, "accepted", 150.0))
+        self.assertEqual(self._final_tick_matching_seed(), [("seed_final_tick", "accepted"), ("seed_final_tick_6m", "accepted")])
         self.assertEqual(load_import_changes(self.conn)["a.set"]["review_status"], REVIEW_PENDING)
 
     def test_new_import_reopens_a_reviewed_change(self) -> None:

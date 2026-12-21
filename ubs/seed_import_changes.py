@@ -109,12 +109,44 @@ def hold_rewritten_evaluations(
         if physical not in wanted:
             continue
         info = stat(physical)
-        conn.execute(
-            "update seed_scores set seed_mtime=?, seed_size=? where seed_path=?",
-            (float(info.st_mtime), int(info.st_size), stored),
-        )
+        adopt_seed_stat(conn, stored, info)
         held += 1
     return held
+
+
+FINAL_TICK_TABLES = ("seed_final_tick", "seed_final_tick_6m")
+
+
+def adopt_seed_stat(conn: sqlite3.Connection, score_path: str, info) -> None:
+    """Pone en `seed_scores` el mtime/tamano actual del .set sin perder nada.
+
+    Final Tick (probe y 6M) empareja sus filas con la seed por
+    `seed_id + seed_mtime + seed_size`: si solo cambiara `seed_scores`, sus
+    veredictos dejarian de casar y todas las seeds volverian a «pendiente».
+    Por eso las filas que casaban con el stat anterior lo siguen.
+    """
+    mtime, size = float(info.st_mtime), int(info.st_size)
+    for table in FINAL_TICK_TABLES:
+        try:
+            conn.execute(
+                f"""
+                update {table} set seed_mtime=?, seed_size=?
+                where exists (
+                    select 1 from seed_scores ss
+                    where ss.seed_path=? and ss.id={table}.seed_id
+                      and ss.seed_mtime={table}.seed_mtime
+                      and ss.seed_size={table}.seed_size
+                )
+                """,
+                (mtime, size, score_path),
+            )
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc).lower():
+                raise
+    conn.execute(
+        "update seed_scores set seed_mtime=?, seed_size=? where seed_path=?",
+        (mtime, size, score_path),
+    )
 
 
 def load_import_changes(conn: sqlite3.Connection) -> dict[str, dict]:
@@ -148,10 +180,7 @@ def keep_seed_evaluation(
 
     Sin esto el agente veria el fichero cambiado y volveria a evaluarlo.
     """
-    conn.execute(
-        "update seed_scores set seed_mtime=?, seed_size=? where seed_path=?",
-        (float(stat.st_mtime), int(stat.st_size), score_path),
-    )
+    adopt_seed_stat(conn, score_path, stat)
     _mark_reviewed(conn, change_path, REVIEW_KEPT, reviewed_at)
 
 
@@ -159,7 +188,7 @@ def requeue_seed_evaluation(
     conn: sqlite3.Connection, change_path: str, score_path: str, reviewed_at: str
 ) -> None:
     """Deja la seed pendiente para que 'Evaluar semillas' la vuelva a pasar."""
-    for table in ("seed_final_tick", "seed_final_tick_6m"):
+    for table in FINAL_TICK_TABLES:
         try:
             conn.execute(
                 f"delete from {table} where seed_id in"
